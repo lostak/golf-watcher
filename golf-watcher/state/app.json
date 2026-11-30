@@ -7,81 +7,37 @@
   "lng": -104.8319
  },
  "radiusMiles": 40,
- "updated": "2026-11-29T14:22:00.846Z",
+ "updated": "2026-11-30T14:19:35.039Z",
  "report": {
-  "date": "2026-11-29",
+  "date": "2026-11-30",
   "days": {
-   "2026-11-29": [
-    {
-     "min": 600,
-     "course": "Saddle Rock Golf Course",
-     "spots": 2,
-     "price": 77,
-     "link": "https://www.golfnow.com/tee-times/facility/17877-saddle-rock-golf-course/search#date=Nov+29+2026&players=2"
-    },
-    {
-     "min": 620,
-     "course": "Kennedy (Babe Lind / West)",
-     "spots": 4,
-     "price": 65,
-     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
-    },
-    {
-     "min": 640,
-     "course": "Wellshire",
-     "spots": 4,
-     "price": 66,
-     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
-    },
-    {
-     "min": 640,
-     "course": "Foothills 18",
-     "spots": 4,
-     "price": 89,
-     "link": "https://app.membersports.com/tee-times/3697/4758/0/3/0"
-    },
-    {
-     "min": 680,
-     "course": "Willis Case",
-     "spots": 4,
-     "price": 65,
-     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
-    },
-    {
-     "min": 860,
-     "course": "City Park",
-     "spots": 4,
-     "price": 33,
-     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
-    }
-   ],
    "2026-11-30": [
     {
      "min": 600,
-     "course": "Kennedy (Babe Lind / West)",
-     "spots": 4,
-     "price": 55,
-     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
-    },
-    {
-     "min": 605,
      "course": "Saddle Rock Golf Course",
      "spots": 2,
      "price": 66,
      "link": "https://www.golfnow.com/tee-times/facility/17877-saddle-rock-golf-course/search#date=Nov+30+2026&players=2"
     },
     {
-     "min": 650,
-     "course": "Willis Case",
+     "min": 600,
+     "course": "Kennedy (Babe Lind / West)",
      "spots": 2,
-     "price": 59,
+     "price": 55,
      "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
     },
     {
-     "min": 660,
-     "course": "Wellshire",
+     "min": 670,
+     "course": "Willis Case",
      "spots": 4,
      "price": 58,
+     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
+    },
+    {
+     "min": 870,
+     "course": "Wellshire",
+     "spots": 2,
+     "price": 25,
      "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
     },
     {
@@ -92,26 +48,56 @@
      "link": "https://app.membersports.com/tee-times/3697/4758/0/3/0"
     }
    ],
-   "2026-12-05": [
+   "2026-12-01": [
+    {
+     "min": 600,
+     "course": "Saddle Rock Golf Course",
+     "spots": 2,
+     "price": 66,
+     "link": "https://www.golfnow.com/tee-times/facility/17877-saddle-rock-golf-course/search#date=Dec+01+2026&players=2"
+    },
     {
      "min": 610,
      "course": "Kennedy (Babe Lind / West)",
-     "spots": 2,
-     "price": 67,
+     "spots": 3,
+     "price": 58,
+     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
+    },
+    {
+     "min": 650,
+     "course": "Willis Case",
+     "spots": 4,
+     "price": 60,
      "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
     },
     {
      "min": 680,
-     "course": "Willis Case",
+     "course": "City Park",
      "spots": 4,
-     "price": 66,
+     "price": 60,
      "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
     },
     {
-     "min": 700,
-     "course": "Wellshire",
+     "min": 710,
+     "course": "Foothills 18",
      "spots": 4,
-     "price": 67,
+     "price": 79,
+     "link": "https://app.membersports.com/tee-times/3697/4758/0/3/0"
+    }
+   ],
+   "2026-12-05": [
+    {
+     "min": 600,
+     "course": "Kennedy (Babe Lind / West)",
+     "spots": 4,
+     "price": 65,
+     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
+    },
+    {
+     "min": 690,
+     "course": "Willis Case",
+     "spots": 4,
+     "price": 66,
      "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
     },
     {
@@ -120,6 +106,13 @@
      "spots": 4,
      "price": 89,
      "link": "https://app.membersports.com/tee-times/3697/4758/0/3/0"
+    },
+    {
+     "min": 850,
+     "course": "Wellshire",
+     "spots": 4,
+     "price": 33,
+     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
     },
     {
      "min": 870,
@@ -131,11 +124,39 @@
    ],
    "2026-12-06": [
     {
-     "min": 640,
+     "min": 600,
+     "course": "Willis Case",
+     "spots": 3,
+     "price": 66,
+     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
+    },
+    {
+     "min": 610,
+     "course": "Kennedy (Babe Lind / West)",
+     "spots": 4,
+     "price": 66,
+     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
+    },
+    {
+     "min": 650,
      "course": "Foothills 18",
      "spots": 4,
      "price": 89,
      "link": "https://app.membersports.com/tee-times/3697/4758/0/3/0"
+    },
+    {
+     "min": 660,
+     "course": "Wellshire",
+     "spots": 2,
+     "price": 65,
+     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
+    },
+    {
+     "min": 870,
+     "course": "City Park",
+     "spots": 4,
+     "price": 33,
+     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
     }
    ]
   }
