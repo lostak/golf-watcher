@@ -68,7 +68,7 @@
    "cal": "held"
   },
   "2026-11-30": {
-   "tries": 29,
+   "tries": 30,
    "ok": true,
    "best": "Copper 0\"",
    "lastErr": "Open-Meteo fetch failed (UND_ERR_CONNECT_TIMEOUT)"
