@@ -68,9 +68,9 @@
    "lastErr": "Open-Meteo fetch failed (UND_ERR_CONNECT_TIMEOUT)"
   },
   "2026-12-01": {
-   "tries": 22,
+   "tries": 23,
    "ok": true,
-   "best": "Copper 0\"",
+   "best": "Steamboat 0\"",
    "lastErr": "Open-Meteo 503 api.open-meteo.com"
   }
  },
