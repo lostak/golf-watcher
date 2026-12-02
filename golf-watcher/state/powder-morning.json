@@ -69,7 +69,7 @@
    "lastErr": "Open-Meteo fetch failed (UND_ERR_CONNECT_TIMEOUT)"
   },
   "2026-12-02": {
-   "tries": 4,
+   "tries": 5,
    "ok": true,
    "best": "Copper 0\""
   }
