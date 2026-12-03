@@ -69,7 +69,7 @@
    "lastErr": "Open-Meteo fetch failed (UND_ERR_CONNECT_TIMEOUT)"
   },
   "2026-12-03": {
-   "tries": 31,
+   "tries": 32,
    "ok": true,
    "best": "Winter Park 4.1\"",
    "lastErr": "Open-Meteo fetch failed (UND_ERR_CONNECT_TIMEOUT)"
