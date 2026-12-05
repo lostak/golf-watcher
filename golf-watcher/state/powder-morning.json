@@ -69,7 +69,7 @@
    "lastErr": "Open-Meteo 429 api.open-meteo.com"
   },
   "2026-12-05": {
-   "tries": 23,
+   "tries": 24,
    "ok": true,
    "best": "Steamboat 2\""
   }
