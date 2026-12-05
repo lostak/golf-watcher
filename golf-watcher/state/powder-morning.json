@@ -69,7 +69,7 @@
    "lastErr": "Open-Meteo 429 api.open-meteo.com"
   },
   "2026-12-05": {
-   "tries": 7,
+   "tries": 8,
    "ok": true,
    "best": "Eldora 0.3\""
   }
