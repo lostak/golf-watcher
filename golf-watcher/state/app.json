@@ -7,47 +7,10 @@
   "lng": -104.8319
  },
  "radiusMiles": 40,
- "updated": "2026-12-05T14:20:30.417Z",
+ "updated": "2026-12-06T14:19:01.497Z",
  "report": {
-  "date": "2026-12-05",
+  "date": "2026-12-06",
   "days": {
-   "2026-12-05": [
-    {
-     "min": 600,
-     "course": "Kennedy (Babe Lind / West)",
-     "spots": 4,
-     "price": 64,
-     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
-    },
-    {
-     "min": 600,
-     "course": "Wellshire",
-     "spots": 2,
-     "price": 64,
-     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
-    },
-    {
-     "min": 600,
-     "course": "Foothills 18",
-     "spots": 4,
-     "price": 89,
-     "link": "https://app.membersports.com/tee-times/3697/4758/0/3/0"
-    },
-    {
-     "min": 610,
-     "course": "City Park",
-     "spots": 4,
-     "price": 66,
-     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
-    },
-    {
-     "min": 630,
-     "course": "Willis Case",
-     "spots": 4,
-     "price": 66,
-     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
-    }
-   ],
    "2026-12-06": [
     {
      "min": 600,
@@ -76,18 +39,85 @@
      "spots": 4,
      "price": 89,
      "link": "https://app.membersports.com/tee-times/3697/4758/0/3/0"
+    }
+   ],
+   "2026-12-07": [
+    {
+     "min": 600,
+     "course": "Kennedy (Babe Lind / West)",
+     "spots": 4,
+     "price": 55,
+     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
     },
     {
-     "min": 660,
+     "min": 600,
+     "course": "Wellshire",
+     "spots": 4,
+     "price": 57,
+     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
+    },
+    {
+     "min": 600,
      "course": "Willis Case",
      "spots": 4,
-     "price": 64,
+     "price": 57,
+     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
+    },
+    {
+     "min": 610,
+     "course": "Foothills 18",
+     "spots": 4,
+     "price": 79,
+     "link": "https://app.membersports.com/tee-times/3697/4758/0/3/0"
+    },
+    {
+     "min": 620,
+     "course": "City Park",
+     "spots": 3,
+     "price": 58,
      "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
     }
    ],
    "2026-12-12": [
     {
      "min": 640,
+     "course": "Kennedy (Babe Lind / West)",
+     "spots": 4,
+     "price": 66,
+     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
+    },
+    {
+     "min": 650,
+     "course": "Foothills 18",
+     "spots": 4,
+     "price": 89,
+     "link": "https://app.membersports.com/tee-times/3697/4758/0/3/0"
+    },
+    {
+     "min": 660,
+     "course": "City Park",
+     "spots": 2,
+     "price": 67,
+     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
+    },
+    {
+     "min": 680,
+     "course": "Wellshire",
+     "spots": 4,
+     "price": 65,
+     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
+    },
+    {
+     "min": 690,
+     "course": "Willis Case",
+     "spots": 4,
+     "price": 65,
+     "link": "https://app.membersports.com/tee-times/3629/20573/1/1/0"
+    }
+   ],
+   "2026-12-13": [
+    {
+     "min": 650,
      "course": "Foothills 18",
      "spots": 4,
      "price": 89,
