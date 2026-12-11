@@ -83,28 +83,8 @@ const log = (...a) => console.log(...a);
 const dbg = (...a) => { if (DEBUG) console.log('  [debug]', ...a); };
 const wanted = name => (!INCLUDE || INCLUDE.test(name)) && !(EXCLUDE && EXCLUDE.test(name));
 
-// NOAA sunrise/sunset for Denver, returns minutes after local midnight (MST/MDT per date)
-function sun(dateStr) {
-  const lat = 39.74, lon = -104.99, [y, mo, d] = dateStr.split('-').map(Number);
-  const N = Math.floor(275 * mo / 9) - 2 * Math.floor((mo + 9) / 12) + d - 30;
-  const rad = Math.PI / 180, out = {};
-  for (const [k, rising] of [['rise', true], ['set', false]]) {
-    const lng = lon / 15, t = N + ((rising ? 6 : 18) - lng) / 24;
-    const M = 0.9856 * t - 3.289;
-    let L = M + 1.916 * Math.sin(M * rad) + 0.02 * Math.sin(2 * M * rad) + 282.634; L = (L % 360 + 360) % 360;
-    let RA = Math.atan(0.91764 * Math.tan(L * rad)) / rad; RA = (RA % 360 + 360) % 360;
-    RA = (RA + (Math.floor(L / 90) * 90 - Math.floor(RA / 90) * 90)) / 15;
-    const sinDec = 0.39782 * Math.sin(L * rad), cosDec = Math.cos(Math.asin(sinDec));
-    const cosH = (Math.cos(90.833 * rad) - sinDec * Math.sin(lat * rad)) / (cosDec * Math.cos(lat * rad));
-    let H = Math.acos(cosH) / rad; if (rising) H = 360 - H; H /= 15;
-    const T = H + RA - 0.06571 * t - 6.622;
-    const utc = ((T - lng) % 24 + 24) % 24;
-    const probe = new Date(Date.UTC(y, mo - 1, d, 12));
-    const off = (new Date(probe.toLocaleString('en-US', { timeZone: TZ })) - new Date(probe.toLocaleString('en-US', { timeZone: 'UTC' }))) / 3600000;
-    out[k] = Math.round((((utc + off) % 24) + 24) % 24 * 60);
-  }
-  return out;
-}
+// sunrise/sunset (minutes after local midnight) lives in config.js, which also uses it to flag a want that's all after dark
+const sun = d => config.sun(d, TZ);
 
 function windowsFor(date) {
   const { rise, set } = sun(date);
@@ -300,25 +280,25 @@ async function launch() {
   // Source of truth: the silent "Personal: golf watch" calendar event (COURSE:/WANT: lines) that the app, Pocket and Discord write.
   // wants.json's "wants" list is only the fallback when the calendar isn't configured.
   let golfEv = null;
-  // the Tee Watch app edits wants.json directly. A broken want (11:00-09:00, 5 players, 2026-02-30) is skipped with the reason
-  // logged, instead of quietly never matching; "9:00" is read as "09:00".
-  const skip = (list, name) => { const r = config.checkWants(list, name); for (const p of r.problems) log('Skipping ' + p); return r.wants; };
-  const fileWants = skip(cfg.wants, 'wants').map(w => ({ ...w, source: 'app' }));
+  // the Tee Watch app edits wants.json directly. A broken want (11:00-09:00, 5 players, 2026-02-30, an unreadable calendar
+  // WANT line, a window that's all after dark) is skipped with the reason logged, instead of quietly never matching.
+  // gate.js uses the same config.upcoming(), so a day only counts as "wanted" if this run would really watch it.
+  let calendarText = null;
   if (gcal.ready) {
     try {
       golfEv = await gcal.findByTitle('Personal: golf watch', 'golf watch');
       if (golfEv) {
-        const d = golfEv.description || '';
-        const courses = [...d.matchAll(/^\s*COURSE:\s*(.+?)\s*$/gm)].map(m => m[1]);
-        cfg.wants = [...d.matchAll(/^\s*WANT:\s*(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})-(\d{1,2}:\d{2})\s+(\d)\s*players?(?:\s+(?:at|only)\s+(.+?))?\s*$/gim)]
-          .map(m => ({ date: m[1], from: m[2].padStart(5, '0'), to: m[3].padStart(5, '0'), players: +m[4], courses: m[5] ? m[5].split(/\s*[;,]\s*/).filter(Boolean) : undefined }));
+        calendarText = golfEv.description || '';
+        const courses = [...calendarText.matchAll(/^\s*COURSE:\s*(.+?)\s*$/gm)].map(m => m[1]);
         if (courses.length) INCLUDE = GLOBAL = courseRe(courses);
-        log(`Calendar golf watch: ${cfg.wants.length} want(s), ${courses.length ? courses.length + ' course(s): ' + courses.join(', ') : 'all courses'}`);
-      } else { log('Calendar: no "Personal: golf watch" event yet.'); cfg.wants = []; }
-    } catch (e) { log('Calendar read failed (' + e.message.slice(0, 120) + '); using wants.json'); cfg.wants = []; }
-    cfg.wants = [...skip(cfg.wants, 'calendar WANT').map(w => ({ ...w, source: 'calendar' })), ...fileWants];
-  } else cfg.wants = fileWants;
-  const wants = cfg.wants.filter(w => w.date >= today);
+        log(`Calendar golf watch: ${config.calendarWants(calendarText).wants.length} want(s), ${courses.length ? courses.length + ' course(s): ' + courses.join(', ') : 'all courses'}`);
+      } else log('Calendar: no "Personal: golf watch" event yet.');
+    } catch (e) { log('Calendar read failed (' + e.message.slice(0, 120) + '); using wants.json'); }
+  }
+  const up = config.upcoming({ fileWants: cfg.wants, calendarText, tz: TZ, today });
+  for (const p of up.problems) log('Skipping ' + p);
+  cfg.wants = up.wants;
+  const wants = up.wants;
   // read every course any want needs: the general list plus each want's own courses
   if (GLOBAL) { const own = wants.filter(w => w.courses && w.courses.length).flatMap(w => w.courses); if (own.length) INCLUDE = new RegExp(GLOBAL.source + '|' + courseRe(own).source, 'i'); }
   if (wants.some(w => !(w.courses && w.courses.length)) === false && wants.length && !GLOBAL) INCLUDE = courseRe(wants.flatMap(w => w.courses));

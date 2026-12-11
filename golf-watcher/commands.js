@@ -11,6 +11,7 @@
 'use strict';
 const fs = require('fs');
 const gcal = require('./gcal');   // when configured, the "Personal: golf watch" calendar event is the source of truth (shared with the app and Pocket)
+const { calendarWants, daylight, allDark } = require('./config');
 const TZ = 'America/Denver';
 const WANTS = 'wants.json', STATE = 'state/discord.json', COURSES = 'state/courses.json';
 // secrets pasted from a clipboard can carry a line break or a second copy – keep the first word only
@@ -137,7 +138,6 @@ async function reply(text) {
 }
 
 const wantText = w => `${nice(w.date)} ${win(w.from, w.to)} for ${w.players}${w.courses && w.courses.length ? ' – only ' + w.courses.join(', ') : ''}`;
-const WANT_RE = /^\s*WANT:\s*(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})-(\d{1,2}:\d{2})\s+(\d)\s*players?(?:\s+(?:at|only)\s+(.+?))?\s*$/gim;
 const wantLine = w => `WANT: ${w.date} ${w.from}-${w.to} ${w.players} player${w.players > 1 ? 's' : ''}${w.courses && w.courses.length ? ' at ' + w.courses.join('; ') : ''}`;
 const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|') === (b || []).map(x => x.toLowerCase()).sort().join('|');
 
@@ -151,7 +151,7 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
     golfEv = await gcal.findByTitle('Personal: golf watch', 'golf watch');
     const d = golfEv ? golfEv.description || '' : '';
     courseList = [...d.matchAll(/^\s*COURSE:\s*(.+?)\s*$/gm)].map(m => m[1]);
-    cfg.wants = [...d.matchAll(WANT_RE)].map(m => ({ date: m[1], from: m[2].padStart(5, '0'), to: m[3].padStart(5, '0'), players: +m[4], courses: m[5] ? m[5].split(/\s*[;,]\s*/).filter(Boolean) : undefined }));
+    cfg.wants = calendarWants(d).wants;   // same WANT-line reader as watch.js and gate.js
     otherLines = d.split('\n').filter(l => !/^\s*(COURSE:|WANT:|GOLF-WATCH)/.test(l) && l.trim());
     if (!otherLines.length) otherLines = ['Tee-time watch for the Life app. The tee-time task checks these courses for the WANT days and adds FOUND lines.'];
   }
@@ -182,7 +182,7 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
 
     if (/^(help|\?|commands|how)\b/.test(t)) { await reply(HELP); continue; }
     if (/^(list|status|show|what('?s| am i| are you)? ?(being )?watch|watching\??$)/.test(t) || /\bwhat.*\bwatch/.test(t)) {
-      await reply(cfg.wants.length ? 'Watching:\n' + cfg.wants.map(w => '• ' + wantText(w) + (w.courses && w.courses.length ? '' : ` – your usual courses`)).join('\n') + `\nYour usual courses: ${general()}.` : 'Not watching any days. Try "watch Sat 9-10 for 4 at Kennedy".');
+      await reply(cfg.wants.length ? 'Watching:\n' + cfg.wants.map(w => '• ' + wantText(w) + (w.courses && w.courses.length ? '' : ` – your usual courses`) + (allDark(w, TZ) ? ` ⚠ outside daylight (${daylight(w.date, TZ).text}), can't match` : '')).join('\n') + `\nYour usual courses: ${general()}.` : 'Not watching any days. Try "watch Sat 9-10 for 4 at Kennedy".');
       continue;
     }
     if (/^courses?\b/.test(t) && !dates.length) { await reply(`Your usual courses (for days that don't name one): ${general()}.\nCourses I can read tee times for: ${courseNames().join(', ')}.`); continue; }
@@ -226,8 +226,10 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
     cfg.wants.sort((a, b) => a.date.localeCompare(b.date) || a.from.localeCompare(b.from));
     changed = true;
     const got = cfg.wants.filter(w => dates.includes(w.date) && sameCourses(w.courses, named));
+    const dark = got.filter(w => allDark(w, TZ));   // e.g. "twilight" or "6-8pm" in winter: daylight tee times end ~2:30 PM
     const unknown = named.filter(n => !(fs.existsSync(COURSES) ? JSON.parse(fs.readFileSync(COURSES, 'utf8')) : []).some(c => shortName(c).toLowerCase() === n.toLowerCase()));
     await reply(`Got it – watching ${got.map(wantText).join(' and ')}${named.length ? '' : ` at your usual courses (${general()})`}.` +
+      dark.map(w => `\n⚠ ${nice(w.date)}: tee times only count from ${daylight(w.date, TZ).text} that day (sunrise to 2 hours before sunset), so ${win(w.from, w.to)} can't match. Send an earlier window to replace it, e.g. "watch ${nice(w.date).split(',')[0]} 10-1 for ${w.players}".`).join('') +
       (unknown.length ? `\n⚠ I haven't seen tee times for ${unknown.join(', ')} in my booking sources yet – I'll alert if they show up, but they may not be bookable online here.` : '') +
       `\nI check every 5 minutes, 5 AM–10 PM, and post here the moment something opens. Say "list" to see everything, "stop ${nice(dates[0]).split(',')[0]}" to cancel.`);
   }

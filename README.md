@@ -32,8 +32,15 @@ This repo is public so Actions minutes are free. Part of [My Life](https://githu
 | `exclude` | Course names never alerted on, separated by `\|` (9-hole loops, par 3s). |
 
 Check a change before pushing: `cd golf-watcher && node config.js`. It prints `✓ wants.json looks good` or one plain-English line per problem
-(a JSON typo with its line number, `11:00`–`09:00` backwards, 5 players, a date that doesn't exist). The tests run the same check on every push
+(a JSON typo with its line number, `11:00`–`09:00` backwards, 5 players, a date that doesn't exist, a window that's all after dark). The tests run the same check on every push
 that touches `wants.json`. While watching, a broken want is skipped with the reason in the run log, and the other days keep being watched.
+
+**A broken watch doesn't keep the watcher busy.** The gate (`node gate.js`, run before every check) counts only the days the watcher
+will really watch, using the same rules: a backwards window, 5 players, an unreadable calendar `WANT:` line, or a window that's all
+outside daylight (say `17:00`–`19:00` in December, when daylight tee times end around 2:30 PM) is skipped with its reason on stderr,
+so a calendar holding only broken watches no longer starts a browser every 5 minutes. Calendar lines look like
+`WANT: 2026-12-12 07:00-11:00 4 players` (add ` at Kennedy; Wellshire` for only those courses). If you ask the Discord bot for an
+after-dark window it says so right away with that day's daylight hours, and `list` marks it.
 
 ## Discord commands and daily report
 Post in the Discord golf channel (`tick.yml` reads it every ~5 minutes):

@@ -75,3 +75,24 @@ test('Discord commands: plain-English watches parse to the right window, players
     }
   } finally { fs.writeFileSync(path.join(dir, 'wants.json'), orig); }
 });
+
+// Winter daylight tee times end around 2:30 PM here, so "6-8pm" or "twilight" in December can never match. The bot used to
+// say "Got it" and then watch nothing; now it says so right away, and "list" marks it.
+test('Discord commands: a window that is all after dark gets a heads-up with that day\'s daylight hours', () => {
+  const orig = fs.readFileSync(path.join(dir, 'wants.json'), 'utf8');
+  const run = (text, wants = []) => {
+    const c = JSON.parse(orig); c.wants = wants; fs.writeFileSync(path.join(dir, 'wants.json'), JSON.stringify(c));
+    const r = cp.spawnSync('node', ['commands.js', '--text', text], { cwd: dir, env: { ...process.env, GCAL_SA_KEY: '', DISCORD_WEBHOOK_URL: '' }, encoding: 'utf8' });
+    assert.ok([0, 3].includes(r.status), r.stderr); return r.stdout;
+  };
+  try {
+    const dark = run('watch 2099-12-12 6-8pm for 4');
+    assert.match(dark, /Got it – watching Sat, Dec 12 6:00 PM–8:00 PM for 4/);
+    assert.match(dark, /⚠ Sat, Dec 12: tee times only count from 7:\d\d AM to 2:\d\d PM that day \(sunrise to 2 hours before sunset\), so 6:00 PM–8:00 PM can't match\. Send an earlier window to replace it, e\.g\. "watch Sat 10-1 for 4"/);
+    assert.doesNotMatch(run('watch 2099-12-12 9-11 for 4'), /⚠/, 'a daylight window gets no warning');
+    assert.doesNotMatch(run('watch 2099-06-13 6-8pm for 2'), /⚠/, 'in June 6 PM is still daylight (sunset ~8:30 PM)');
+    const list = run('list', [{ date: '2099-12-12', from: '18:00', to: '20:00', players: 4 }, { date: '2099-12-13', from: '09:00', to: '11:00', players: 2 }]);
+    assert.match(list, /• Sat, Dec 12 .* ⚠ outside daylight \(7:\d\d AM to 2:\d\d PM\), can't match/);
+    assert.strictEqual((list.match(/⚠/g) || []).length, 1, 'only the dark one is marked');
+  } finally { fs.writeFileSync(path.join(dir, 'wants.json'), orig); }
+});
