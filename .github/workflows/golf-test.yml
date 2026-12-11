@@ -1,7 +1,7 @@
-name: golf tests
+name: tests
 on:
   push:
-    paths: ['golf-watcher/*.js', 'golf-watcher/wants.json', 'golf-watcher/test/**']
+    paths: ['golf-watcher/*.js', 'golf-watcher/wants.json', 'golf-watcher/test/**', 'clv/*.js', 'clv/test/**', '.github/workflows/golf-test.yml']
   workflow_dispatch:
 jobs:
   test:
@@ -12,3 +12,5 @@ jobs:
         with: { node-version: 22 }
       - run: node --test test/*.test.js
         working-directory: golf-watcher
+      - name: CLV tracker tests (offline, mocked odds)
+        run: node clv/test/run.js
