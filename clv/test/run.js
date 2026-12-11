@@ -29,6 +29,49 @@ check('CLV math: -110 vs close -125, Pinnacle no-vig', () => {
 check('CLV points: got +3.5, closed +2.5', () => { const c = L.scoreClv({ league: 'nfl', market: 'spreads', line: 3.5, price: -110, book: 'draftkings', close: { books: { draftkings: [-110, 2.5, -110, -2.5] } } }); assert.strictEqual(c.points, 1); assert.ok(c.beat); assert.ok(c.est && Math.abs(c.ev - (1.9091 * 0.53 - 1)) < 0.002, String(c.ev)); });
 check('CLV points: over 44.5 closed 43.5 is a loss of a point', () => { const c = L.scoreClv({ market: 'totals', side: 'over', line: 44.5, price: -110, book: 'draftkings', close: { books: { draftkings: [-110, 43.5, -110, 43.5] } } }); assert.strictEqual(c.points, -1); assert.ok(!c.beat); });
 
+// ---- unit: prices, grading, profit, stats
+check('american(): EVEN, +150, decimal 1.91, junk', () => {
+  assert.strictEqual(L.american('EVEN'), 100); assert.strictEqual(L.american('+150'), 150);
+  assert.strictEqual(L.american('1.91'), -110); assert.ok(Number.isNaN(L.american('abc'))); assert.ok(Number.isNaN(L.american('')));
+});
+check('dec()/imp(): -110 and +150', () => { assert.ok(Math.abs(L.dec(-110) - 1.9091) < 1e-4); assert.ok(Math.abs(L.imp(150) - 0.4) < 1e-9); });
+const fin = (hs, as) => ({ completed: true, status: 'Final', home: { score: hs, abbr: 'KC' }, away: { score: as, abbr: 'DEN' } });
+check('grade: spread cover, push and loss on the road dog', () => {
+  const p = { market: 'spreads', line: 3, event: { side: 'away' } };
+  assert.strictEqual(L.grade(p, fin(24, 22)).result, 'win');    // lost by 2, +3 covers
+  assert.strictEqual(L.grade(p, fin(24, 21)).result, 'push');   // lost by 3
+  assert.strictEqual(L.grade(p, fin(28, 21)).result, 'loss');
+});
+check('grade: totals over/under and moneyline', () => {
+  assert.strictEqual(L.grade({ market: 'totals', side: 'under', line: 44.5, event: { side: 'home' } }, fin(21, 20)).result, 'win');
+  assert.strictEqual(L.grade({ market: 'totals', side: 'over', line: 44.5, event: { side: 'home' } }, fin(21, 20)).result, 'loss');
+  assert.strictEqual(L.grade({ market: 'h2h', event: { side: 'home' } }, fin(21, 20)).result, 'win');
+});
+check('grade: unfinished game or prop is not graded', () => {
+  assert.strictEqual(L.grade({ market: 'h2h', event: { side: 'home' } }, { ...fin(1, 0), completed: false }), null);
+  assert.strictEqual(L.grade({ market: 'player_pass_yds', event: { side: 'home' } }, fin(1, 0)), null);
+});
+check('profit: win at +150, loss, push', () => {
+  assert.strictEqual(L.profit({ result: 'win', units: 2, price: 150 }), 3);
+  assert.strictEqual(L.profit({ result: 'loss', units: 2, price: 150 }), -2);
+  assert.strictEqual(L.profit({ result: 'push', units: 2, price: 150 }), 0);
+});
+check('stats: pushes do not count as risked', () => {
+  const s = L.stats([{ result: 'win', units: 1, price: 100 }, { result: 'push', units: 1, price: -110 }, { result: 'loss', units: 1, price: -110 }]);
+  assert.strictEqual(s.w, 1); assert.strictEqual(s.p, 1); assert.strictEqual(s.l, 1); assert.strictEqual(s.risked, 2); assert.strictEqual(s.roi, 0);
+});
+check('parse: NHL puck line and "Under 6" text', () => {
+  const a = L.parsePick({ league: 'nhl', game: 'Rangers @ Bruins', market: 'puck line', side: 'Rangers +1.5', price: -180 });
+  assert.deepStrictEqual(a.errs, []); assert.strictEqual(a.pick.market, 'spreads'); assert.strictEqual(a.pick.line, 1.5);
+  const b = L.parsePick({ league: 'hockey', game: 'Rangers @ Bruins', side: 'Under 6', price: '+105' });
+  assert.deepStrictEqual(b.errs, []); assert.strictEqual(b.pick.market, 'totals'); assert.strictEqual(b.pick.side, 'under'); assert.strictEqual(b.pick.league, 'nhl');
+});
+check('pickLabel reads naturally', () => {
+  assert.strictEqual(L.pickLabel({ market: 'spreads', side: 'Broncos', line: 3.5 }), 'Broncos +3.5');
+  assert.strictEqual(L.pickLabel({ market: 'totals', side: 'under', line: 44.5 }), 'Under 44.5');
+  assert.strictEqual(L.pickLabel({ market: 'h2h', side: 'Rangers' }), 'Rangers ML');
+});
+
 // ---- end to end with mocked sources
 const T0 = Date.now(), KC = 'e-nfl-1', NYR = 'e-nhl-1';
 const ev = (id, home, away, t) => ({ id, sport_key: 'x', commence_time: iso(t), home_team: home, away_team: away });
