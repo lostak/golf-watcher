@@ -8,7 +8,14 @@
 //     Evergreen) and Foothills, which aren't on GolfNow.
 const { chromium } = require('playwright');
 const fs = require('fs');
-const cfg = JSON.parse(fs.readFileSync('wants.json', 'utf8'));
+const config = require('./config');
+// wants.json is hand-edited too: a typo or a bad pattern stops here with a plain-English reason (`node config.js` checks it).
+const cfg = (() => {
+  let c; try { c = config.loadConfig('wants.json'); } catch (e) { console.error(e.message); process.exit(1); }
+  const problems = config.checkConfig(c);
+  if (problems.length) { console.error('wants.json needs a fix:\n' + problems.map(p => '  • ' + p).join('\n')); process.exit(1); }
+  return c;
+})();
 const STATE = 'state/seen.json';
 const DRY = process.argv.includes('--dry');
 const DAILY = process.argv.includes('--daily');     // with --report: only post if today's report hasn't gone out yet
@@ -293,7 +300,10 @@ async function launch() {
   // Source of truth: the silent "Personal: golf watch" calendar event (COURSE:/WANT: lines) that the app, Pocket and Discord write.
   // wants.json's "wants" list is only the fallback when the calendar isn't configured.
   let golfEv = null;
-  const fileWants = (cfg.wants || []).map(w => ({ ...w, source: 'app' }));   // the Tee Watch app edits wants.json directly
+  // the Tee Watch app edits wants.json directly. A broken want (11:00-09:00, 5 players, 2026-02-30) is skipped with the reason
+  // logged, instead of quietly never matching; "9:00" is read as "09:00".
+  const skip = (list, name) => { const r = config.checkWants(list, name); for (const p of r.problems) log('Skipping ' + p); return r.wants; };
+  const fileWants = skip(cfg.wants, 'wants').map(w => ({ ...w, source: 'app' }));
   if (gcal.ready) {
     try {
       golfEv = await gcal.findByTitle('Personal: golf watch', 'golf watch');
@@ -306,7 +316,7 @@ async function launch() {
         log(`Calendar golf watch: ${cfg.wants.length} want(s), ${courses.length ? courses.length + ' course(s): ' + courses.join(', ') : 'all courses'}`);
       } else { log('Calendar: no "Personal: golf watch" event yet.'); cfg.wants = []; }
     } catch (e) { log('Calendar read failed (' + e.message.slice(0, 120) + '); using wants.json'); cfg.wants = []; }
-    cfg.wants = [...cfg.wants.map(w => ({ ...w, source: 'calendar' })), ...fileWants];
+    cfg.wants = [...skip(cfg.wants, 'calendar WANT').map(w => ({ ...w, source: 'calendar' })), ...fileWants];
   } else cfg.wants = fileWants;
   const wants = cfg.wants.filter(w => w.date >= today);
   // read every course any want needs: the general list plus each want's own courses
