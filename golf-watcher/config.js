@@ -41,6 +41,18 @@ const hm = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
 // ("17:00-19:00" in December) can never match, so it's a broken watch.
 const daylight = (date, tz) => { const { rise, set } = sun(date, tz); return { first: rise, last: set - 120, text: `${fmtMin(rise)} to ${fmtMin(set - 120)}` }; };
 const allDark = (w, tz) => { const d = daylight(w.date, tz); return Math.max(hm(w.from), d.first) > Math.min(hm(w.to), d.last); };
+// Tee times from the last check (state/app.json "found") that still fit one want: same day, inside its window trimmed to
+// daylight, enough open spots, one of its own courses if it names any, and not already gone (today, before `nowMin`).
+// Used by the Discord "list" reply, so a missed alert can still be found and booked.
+const courseKey = c => String(c).replace(/\s*\(.*\)\s*$/, '').replace(/\b(golf|course|club|the)\b/gi, '').replace(/\s+/g, ' ').trim().toLowerCase();
+function openFor(w, found, tz, { today, nowMin } = {}) {
+  const d = daylight(w.date, tz), from = Math.max(hm(w.from), d.first), to = Math.min(hm(w.to), d.last);
+  const keys = (w.courses || []).map(courseKey).filter(Boolean);
+  return (Array.isArray(found) ? found : []).filter(f => f && f.date === w.date && f.min >= from && f.min <= to && f.spots >= (w.players || 2) &&
+    (!keys.length || keys.some(k => courseKey(f.course).includes(k))) && !(f.date === today && nowMin != null && f.min < nowMin))
+    .sort((a, b) => a.min - b.min);
+}
+
 function darkProblem(w, tz, where) {
   if (!allDark(w, tz)) return null;
   const day = new Date(w.date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -154,7 +166,7 @@ function loadConfig(file = wantsFile()) {
   }
 }
 
-module.exports = { wantsFile, checkWant, checkWants, checkConfig, loadConfig, calendarWants, upcoming, sun, daylight, allDark };
+module.exports = { wantsFile, openFor, checkWant, checkWants, checkConfig, loadConfig, calendarWants, upcoming, sun, daylight, allDark };
 
 if (require.main === module) {
   const file = process.argv[2] || wantsFile();

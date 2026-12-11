@@ -15,10 +15,16 @@ const row = (course, min, spots, price, date = '2026-11-19') => ({ date, course,
 const committed = fs.readFileSync(path.join(dir, 'wants.json'), 'utf8');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'golf-cmd-'));
 let runs = 0;
-function command(text, wants = [], env = {}) {
+// `app`: a synthetic state/app.json (the last tee-time check); the run then happens in its own temp folder
+function command(text, wants = [], { env = {}, app } = {}) {
   const file = path.join(tmp, `wants-${++runs}.json`);
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(committed), wants }));
-  const r = cp.spawnSync(process.execPath, ['commands.js', '--text', text], { cwd: dir, encoding: 'utf8',
+  let cwd = dir;
+  if (app !== undefined) {
+    cwd = fs.mkdtempSync(path.join(tmp, 'cwd-')); fs.mkdirSync(path.join(cwd, 'state'));
+    if (app) fs.writeFileSync(path.join(cwd, 'state', 'app.json'), JSON.stringify(app));
+  }
+  const r = cp.spawnSync(process.execPath, [path.join(dir, 'commands.js'), '--text', text], { cwd, encoding: 'utf8',
     env: { ...process.env, GOLF_WANTS_FILE: file, GCAL_SA_KEY: '', DISCORD_WEBHOOK_URL: '', ...env } });
   assert.ok([0, 3].includes(r.status), r.stderr);   // exit 3 = "changed" (the workflow commits), not an error
   return { out: r.stdout, wants: JSON.parse(fs.readFileSync(file, 'utf8')).wants };
@@ -91,4 +97,37 @@ test('Discord commands: a window that is all after dark gets a heads-up with tha
   const list = run('list', [{ date: '2099-12-12', from: '18:00', to: '20:00', players: 4 }, { date: '2099-12-13', from: '09:00', to: '11:00', players: 2 }]);
   assert.match(list, /• Sat, Dec 12 .* ⚠ outside daylight \(7:\d\d AM to 2:\d\d PM\), can't match/);
   assert.strictEqual((list.match(/⚠/g) || []).length, 1, 'only the dark one is marked');
+});
+
+// "list" used to show only the watch windows; an alert that scrolled by (or came in while busy) was gone. Now each day says
+// what the last check found open for it, with the time linked to the booking page. Synthetic data only.
+test('Discord "list": what is open right now for each watched day, from the last check', () => {
+  const want = (date, from, to, players, courses) => ({ date, from, to, players, ...(courses ? { courses } : {}) });
+  const wants = [want('2099-06-13', '07:00', '11:00', 2), want('2099-06-14', '09:00', '12:00', 4, ['Kennedy']), want('2099-12-12', '18:00', '20:00', 2)];
+  const t = (date, min, course, spots, price) => ({ date, min, course, spots, price, link: `https://example.com/${course.split(' ')[0].toLowerCase()}/${min}` });
+  const app = {
+    checked: new Date(Date.now() - 4 * 60000).toISOString(), errors: ['Saddle Rock'], wants,
+    found: [
+      t('2099-06-13', 480, 'Wellshire Golf Course', 2, null), t('2099-06-13', 430, 'Kennedy (Babe Lind / West)', 4, 45),
+      t('2099-06-13', 750, 'City Park', 4, 40),                   // after the 11:00 window
+      t('2099-06-13', 540, 'Foothills 18', 1, 30),                // 1 spot, the watch is for 2
+      t('2099-06-14', 570, 'Wellshire Golf Course', 4, 50),       // not Kennedy
+      t('2099-06-14', 600, 'Kennedy (West / Babe Lind)', 2, 50),  // 2 spots, the watch is for 4
+    ],
+  };
+  const added = want('2099-06-15', '08:00', '10:00', 2);          // added after that check
+  const out = command('list', [...wants.slice(0, 2), added, wants[2]], { app }).out;
+  assert.match(out, /• Sat, Jun 13 7:00 AM–11:00 AM for 2 – your usual courses\n   ↳ 2 open now: Kennedy \(Babe Lind \/ West\) \[7:10 AM\]\(<https:\/\/example\.com\/kennedy\/430>\) \$45, Wellshire \[8:00 AM\]\(<https:\/\/example\.com\/wellshire\/480>\)\n/);
+  assert.match(out, /• Sun, Jun 14 9:00 AM–12:00 PM for 4 – only Kennedy\n   ↳ nothing open yet/);
+  assert.match(out, /• Mon, Jun 15 8:00 AM–10:00 AM for 2 – your usual courses\n   ↳ first check within 5 minutes/);
+  assert.match(out, /• Sat, Dec 12 6:00 PM–8:00 PM for 2 – your usual courses ⚠ outside daylight/);
+  assert.match(out, /Last checked 4 min ago \(couldn't read: Saddle Rock\)\./);
+  assert.strictEqual((out.match(/↳/g) || []).length, 3, 'the after-dark watch gets its warning, not an open-times line');
+
+  const many = command('list', [...wants.slice(0, 2), added, want('2099-06-16', '07:00', '11:00', 2), want('2099-06-17', '07:00', '11:00', 2)], { app }).out;
+  assert.match(many, /↳ 2 open now: Kennedy \(Babe Lind \/ West\) \[7:10 AM\]\(<[^>]*>\) \$45, \+1 more\n/, 'five watches: one time each, so the reply fits one message');
+
+  const never = command('list', wants.slice(0, 1), { app: null }).out;   // no check has run yet
+  assert.doesNotMatch(never, /↳|Last checked/);
+  assert.match(never, /• Sat, Jun 13 7:00 AM–11:00 AM for 2 – your usual courses\nYour usual courses:/);
 });

@@ -11,9 +11,9 @@
 'use strict';
 const fs = require('fs');
 const gcal = require('./gcal');   // when configured, the "Personal: golf watch" calendar event is the source of truth (shared with the app and Pocket)
-const { calendarWants, daylight, allDark, wantsFile } = require('./config');
+const { calendarWants, daylight, allDark, wantsFile, openFor } = require('./config');
 const TZ = 'America/Denver';
-const WANTS = wantsFile(), STATE = 'state/discord.json', COURSES = 'state/courses.json';
+const WANTS = wantsFile(), STATE = 'state/discord.json', COURSES = 'state/courses.json', APP = 'state/app.json';
 // secrets pasted from a clipboard can carry a line break or a second copy – keep the first word only
 const one = v => String(v || '').split(/\s+/).filter(Boolean)[0] || '';
 const token = one(process.env.DISCORD_BOT_TOKEN), channel = one(process.env.DISCORD_CHANNEL_ID), hook = one(process.env.DISCORD_WEBHOOK_URL);
@@ -139,6 +139,30 @@ async function reply(text) {
 
 const wantText = w => `${nice(w.date)} ${win(w.from, w.to)} for ${w.players}${w.courses && w.courses.length ? ' – only ' + w.courses.join(', ') : ''}`;
 const wantLine = w => `WANT: ${w.date} ${w.from}-${w.to} ${w.players} player${w.players > 1 ? 's' : ''}${w.courses && w.courses.length ? ' at ' + w.courses.join('; ') : ''}`;
+// "list" also says what's open right now for each watched day, from the last tee-time check (state/app.json, which every
+// golf-watch run commits), so an alert that scrolled by can still be booked. Times link straight to the booking page.
+const shortCourse = c => String(c).replace(/ Golf (Course|Club)( - Colorado)?| \(Colorado\)/g, '');
+const ago = iso => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 24 * 60 ? `${Math.round(m / 60)} h ago` : new Date(iso).toLocaleString('en-US', { timeZone: TZ, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
+const pad = t => String(t).padStart(5, '0');
+const sameWant = (a, b) => a.date === b.date && pad(a.from) === pad(b.from) && pad(a.to) === pad(b.to) && +(a.players || 2) === +(b.players || 2) && sameCourses(a.courses, b.courses);
+function listText(wants, general) {
+  const app = (() => { try { return JSON.parse(fs.readFileSync(APP, 'utf8')); } catch { return {}; } })();
+  const checked = app.checked && !isNaN(Date.parse(app.checked)) ? app.checked : null;
+  const nowMin = (() => { const [h, m] = new Date().toLocaleTimeString('en-GB', { timeZone: TZ, hour12: false }).split(':').map(Number); return (h % 24) * 60 + m; })();
+  const show = wants.length > 4 ? 1 : 3;                         // keep a long list inside one Discord message
+  const lines = wants.map(w => {
+    let line = '• ' + wantText(w) + (w.courses && w.courses.length ? '' : ' – your usual courses');
+    if (allDark(w, TZ)) return line + ` ⚠ outside daylight (${daylight(w.date, TZ).text}), can't match`;
+    if (!checked) return line;
+    // a watch added since the last check hasn't been looked at yet: don't call it "nothing open"
+    if (!(app.wants || []).some(a => sameWant(a, w))) return line + '\n   ↳ first check within 5 minutes';
+    const open = openFor(w, app.found, TZ, { today: today(), nowMin });
+    if (!open.length) return line + '\n   ↳ nothing open yet';
+    return line + `\n   ↳ ${open.length} open now: ` + open.slice(0, show).map(f => `${shortCourse(f.course)} [${fmt(`${Math.floor(f.min / 60)}:${String(f.min % 60).padStart(2, '0')}`)}](<${f.link}>)${f.price != null ? ' $' + f.price : ''}`).join(', ') + (open.length > show ? `, +${open.length - show} more` : '');
+  });
+  return 'Watching:\n' + lines.join('\n') + (checked ? `\nLast checked ${ago(checked)}${(app.errors || []).length ? ` (couldn't read: ${app.errors.join(', ')})` : ''}.` : '') + `\nYour usual courses: ${general}.`;
+}
 const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|') === (b || []).map(x => x.toLowerCase()).sort().join('|');
 
 (async () => {
@@ -182,7 +206,7 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
 
     if (/^(help|\?|commands|how)\b/.test(t)) { await reply(HELP); continue; }
     if (/^(list|status|show|what('?s| am i| are you)? ?(being )?watch|watching\??$)/.test(t) || /\bwhat.*\bwatch/.test(t)) {
-      await reply(cfg.wants.length ? 'Watching:\n' + cfg.wants.map(w => '• ' + wantText(w) + (w.courses && w.courses.length ? '' : ` – your usual courses`) + (allDark(w, TZ) ? ` ⚠ outside daylight (${daylight(w.date, TZ).text}), can't match` : '')).join('\n') + `\nYour usual courses: ${general()}.` : 'Not watching any days. Try "watch Sat 9-10 for 4 at Kennedy".');
+      await reply(cfg.wants.length ? listText(cfg.wants, general()) : 'Not watching any days. Try "watch Sat 9-10 for 4 at Kennedy".');
       continue;
     }
     if (/^courses?\b/.test(t) && !dates.length) { await reply(`Your usual courses (for days that don't name one): ${general()}.\nCourses I can read tee times for: ${courseNames().join(', ')}.`); continue; }

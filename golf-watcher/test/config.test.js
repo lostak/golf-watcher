@@ -2,7 +2,7 @@
 // has to say what to change, not just that something failed.
 const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), cp = require('child_process');
 const dir = path.join(__dirname, '..');
-const { checkWant, checkWants, checkConfig, loadConfig } = require('../config');
+const { checkWant, checkWants, checkConfig, loadConfig, openFor } = require('../config');
 const W = (o = {}) => ({ date: '2099-12-12', from: '07:00', to: '11:00', players: 4, ...o });
 
 test('the committed wants.json is valid (a bad hand edit turns this red on the push)', () => {
@@ -75,4 +75,15 @@ test('node config.js: names the line of a JSON typo, lists every problem, exits 
     r = run('good.json', JSON.stringify({ radiusMiles: 40, wants: [W(), W({ date: '2099-12-13', from: '9:00' })] }));
     assert.strictEqual(r.status, 0, r.stderr); assert.match(r.stdout, /looks good: 2 wants/);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('openFor: a found tee time fits a watch only inside its daylight window, with the spots and course it asks for', () => {
+  const f = (min, course = 'Kennedy (Babe Lind / West)', spots = 4, date = '2099-12-12') => ({ date, min, course, spots });
+  const found = [f(400), f(450), f(500, 'Wellshire Golf Course'), f(520, 'Kennedy (Creek 9 only)', 2), f(530, 'City Park', 1), f(900), f(600, 'Kennedy', 4, '2099-12-13')];
+  const at = r => r.map(x => `${x.min} ${x.course}`);
+  // 07:00-16:00 in December is trimmed to ~7:15 AM – ~2:40 PM; 400 (6:40 AM) is before sunrise, 900 (3 PM) too late
+  assert.deepStrictEqual(at(openFor(W({ from: '06:00', to: '16:00', players: 2 }), found, 'America/Denver')), ['450 Kennedy (Babe Lind / West)', '500 Wellshire Golf Course', '520 Kennedy (Creek 9 only)']);
+  assert.deepStrictEqual(at(openFor(W({ from: '06:00', to: '16:00', players: 4, courses: ['Wellshire'] }), found, 'America/Denver')), ['500 Wellshire Golf Course']);
+  assert.deepStrictEqual(at(openFor(W({ from: '06:00', to: '16:00', players: 2 }), found, 'America/Denver', { today: '2099-12-12', nowMin: 490 })), ['500 Wellshire Golf Course', '520 Kennedy (Creek 9 only)'], 'today, times already gone are left out');
+  assert.deepStrictEqual(openFor(W(), undefined, 'America/Denver'), []);
 });
