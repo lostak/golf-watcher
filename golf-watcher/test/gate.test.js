@@ -68,15 +68,13 @@ test('upcoming(): only good, future wants count, each day once, calendar and app
   assert.deepStrictEqual(upcoming({ fileWants: undefined, calendarText: null, tz: TZ, today }), { wants: [], days: [], problems: [] });
 });
 
-// gate.js end to end, in a temp folder with its own wants.json (no calendar: GCAL_* unset)
+// gate.js end to end, with its own temp wants.json via GOLF_WANTS_FILE (no calendar: GCAL_* unset)
 const gate = cfg => {   // cfg: the whole wants.json as an object, or raw text
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-'));
-  for (const f of ['gate.js', 'config.js', 'gcal.js']) fs.copyFileSync(path.join(dir, f), path.join(tmp, f));
-  fs.writeFileSync(path.join(tmp, 'wants.json'), typeof cfg === 'string' ? cfg : JSON.stringify(cfg));
-  const env = { ...process.env }; delete env.GCAL_SA_KEY; delete env.GCAL_CALENDAR_ID;
-  const r = cp.spawnSync(process.execPath, ['gate.js'], { cwd: tmp, env, encoding: 'utf8' });
-  fs.rmSync(tmp, { recursive: true, force: true });
-  return r;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-')), file = path.join(tmp, 'wants.json');
+  fs.writeFileSync(file, typeof cfg === 'string' ? cfg : JSON.stringify(cfg));
+  const env = { ...process.env, GOLF_WANTS_FILE: file }; delete env.GCAL_SA_KEY; delete env.GCAL_CALENDAR_ID;
+  try { return cp.spawnSync(process.execPath, ['gate.js'], { cwd: dir, env, encoding: 'utf8' }); }
+  finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 };
 
 test('node gate.js: a broken watch is not a day to watch, and says why on stderr', () => {

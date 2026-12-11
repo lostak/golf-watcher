@@ -8,7 +8,7 @@ const config = require('./config');
 
 async function main() {
   let cfg;
-  try { cfg = config.loadConfig('wants.json'); } catch (e) { console.error(e.message); return 1; }
+  try { cfg = config.loadConfig(); } catch (e) { console.error(e.message); return 1; }
   const bad = config.checkConfig(cfg);
   if (bad.length) { console.error('wants.json needs a fix:\n' + bad.map(p => '  • ' + p).join('\n')); return 1; }
   const tz = cfg.timezone || 'America/Denver';

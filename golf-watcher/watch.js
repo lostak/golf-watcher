@@ -11,7 +11,7 @@ const fs = require('fs');
 const config = require('./config');
 // wants.json is hand-edited too: a typo or a bad pattern stops here with a plain-English reason (`node config.js` checks it).
 const cfg = (() => {
-  let c; try { c = config.loadConfig('wants.json'); } catch (e) { console.error(e.message); process.exit(1); }
+  let c; try { c = config.loadConfig(); } catch (e) { console.error(e.message); process.exit(1); }
   const problems = config.checkConfig(c);
   if (problems.length) { console.error('wants.json needs a fix:\n' + problems.map(p => '  • ' + p).join('\n')); process.exit(1); }
   return c;

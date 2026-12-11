@@ -1,6 +1,6 @@
 // Golf watcher tests (node --test). Real cases from Nov 19, 2026: "watch stop all" not understood, "watch stop thursday" created a watch,
 // alerts listed tee times that had already passed, the same Kennedy time twice, and 9-hole-only times.
-const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), path = require('path'), cp = require('child_process');
+const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), cp = require('child_process');
 const dir = path.join(__dirname, '..');
 const src = fs.readFileSync(path.join(dir, 'watch.js'), 'utf8');
 const W = new Function('TZ', src.slice(src.indexOf('const nowMinDenver'), src.indexOf('const todayDenver')) + '; return { normCourse, dedupeTimes, alertText };')('America/Denver');
@@ -8,6 +8,25 @@ const fmt = m => { const h = Math.floor(m / 60), mm = String(m % 60).padStart(2,
 const nice = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 const L = 'https://app.membersports.com/tee-times/3629/20573/1/1/0';
 const row = (course, min, spots, price, date = '2026-11-19') => ({ date, course, min, spots, price, link: L });
+
+// Each Discord-command run gets its own temp wants.json (GOLF_WANTS_FILE). The tests used to rewrite the committed
+// golf-watcher/wants.json and put it back afterwards; node --test runs the test files in parallel, so config.test.js
+// could read it half-written (empty) or full of test wants, and a killed run left test wants in the file.
+const committed = fs.readFileSync(path.join(dir, 'wants.json'), 'utf8');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'golf-cmd-'));
+let runs = 0;
+function command(text, wants = [], env = {}) {
+  const file = path.join(tmp, `wants-${++runs}.json`);
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(committed), wants }));
+  const r = cp.spawnSync(process.execPath, ['commands.js', '--text', text], { cwd: dir, encoding: 'utf8',
+    env: { ...process.env, GOLF_WANTS_FILE: file, GCAL_SA_KEY: '', DISCORD_WEBHOOK_URL: '', ...env } });
+  assert.ok([0, 3].includes(r.status), r.stderr);   // exit 3 = "changed" (the workflow commits), not an error
+  return { out: r.stdout, wants: JSON.parse(fs.readFileSync(file, 'utf8')).wants };
+}
+test.after(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'wants.json'), 'utf8'), committed, 'the tests never touch the committed wants.json');
+});
 
 test('past tee times are dropped (today needs 20 min lead); same start under two Kennedy names is one row with the most spots', () => {
   const out = W.dedupeTimes([row('Kennedy (Babe Lind / West)', 620, 4, 57), row('Kennedy (West / Babe Lind)', 870, 2, 25), row('Kennedy (Babe Lind / West)', 870, 4, 25), row('Wellshire', 812, 4, 28)], '2026-11-19', 13 * 60 + 19);
@@ -23,33 +42,22 @@ test('alert: one line per course per day, short, with a stop hint', () => {
 });
 
 test('9-hole-only times are excluded', () => {
-  const ex = new RegExp(JSON.parse(fs.readFileSync(path.join(dir, 'wants.json'), 'utf8')).exclude, 'i');
+  const ex = new RegExp(JSON.parse(committed).exclude, 'i');
   assert.ok(ex.test('Kennedy (Creek 9 only)')); assert.ok(!ex.test('Kennedy (Babe Lind / West)'));
 });
 
 test('Discord commands: "watch stop …" stops, never creates a watch', () => {
-  const orig = fs.readFileSync(path.join(dir, 'wants.json'), 'utf8');
-  const run = (text) => {
-    const c = JSON.parse(orig); c.wants = [{ date: '2099-11-21', from: '09:00', to: '10:00', players: 4, courses: ['Kennedy'] }, { date: '2099-11-19', from: '05:00', to: '21:00', players: 2 }];
-    fs.writeFileSync(path.join(dir, 'wants.json'), JSON.stringify(c));
-    const { spawnSync } = require('child_process');   // exit 3 = "changed" (the workflow commits), not an error
-    const r = spawnSync('node', ['commands.js', '--text', text], { cwd: dir, env: { ...process.env, GCAL_SA_KEY: '' } });
-    assert.ok([0, 3].includes(r.status), String(r.stderr)); const out = String(r.stdout);
-    return { out, wants: JSON.parse(fs.readFileSync(path.join(dir, 'wants.json'), 'utf8')).wants };
-  };
-  try {
-    assert.strictEqual(run('watch stop all').wants.length, 0);
-    assert.strictEqual(run('stop').wants.length, 0);
-    assert.strictEqual(run('please cancel everything').wants.length, 0);
-    assert.deepStrictEqual(run('watch stop Kennedy').wants.map(w => w.date), ['2099-11-19']);
-    const r = run('stop watching Thursday please'); assert.ok(!/Got it – watching/.test(r.out), 'never creates a watch');
-  } finally { fs.writeFileSync(path.join(dir, 'wants.json'), orig); }
+  const run = text => command(text, [{ date: '2099-11-21', from: '09:00', to: '10:00', players: 4, courses: ['Kennedy'] }, { date: '2099-11-19', from: '05:00', to: '21:00', players: 2 }]);
+  assert.strictEqual(run('watch stop all').wants.length, 0);
+  assert.strictEqual(run('stop').wants.length, 0);
+  assert.strictEqual(run('please cancel everything').wants.length, 0);
+  assert.deepStrictEqual(run('watch stop Kennedy').wants.map(w => w.date), ['2099-11-19']);
+  const r = run('stop watching Thursday please'); assert.ok(!/Got it – watching/.test(r.out), 'never creates a watch');
 });
 
 // Plain-English watch requests → the exact window, party size and courses saved. Each line is a way Bradley actually
 // phrases it (Discord or Pocket); a regression in commands.js's lenient parser shows up here as one clear row.
 test('Discord commands: plain-English watches parse to the right window, players and courses', () => {
-  const orig = fs.readFileSync(path.join(dir, 'wants.json'), 'utf8');
   const cases = [
     ['watch 2099-11-21 9-1 for 4 at kenedy', '09:00', '13:00', 4, ['Kennedy']],
     ['wellshire or city park 2099-11-22 after 2 for 2', '14:00', '21:00', 2, ['City Park', 'Wellshire']],
@@ -65,34 +73,22 @@ test('Discord commands: plain-English watches parse to the right window, players
     ['2099-11-21 between 8 and 10 2 players', '08:00', '10:00', 2, undefined],
     ['2099-11-21 6-8pm', '18:00', '20:00', 2, undefined],
   ];
-  try {
-    for (const [text, from, to, players, courses] of cases) {
-      const c = JSON.parse(orig); c.wants = []; fs.writeFileSync(path.join(dir, 'wants.json'), JSON.stringify(c));
-      const r = cp.spawnSync('node', ['commands.js', '--text', text], { cwd: dir, env: { ...process.env, GCAL_SA_KEY: '' } });
-      assert.ok([0, 3].includes(r.status), String(r.stderr));
-      const w = JSON.parse(fs.readFileSync(path.join(dir, 'wants.json'), 'utf8')).wants.pop() || {};
-      assert.deepStrictEqual({ from: w.from, to: w.to, players: w.players, courses: w.courses }, { from, to, players, courses }, text);
-    }
-  } finally { fs.writeFileSync(path.join(dir, 'wants.json'), orig); }
+  for (const [text, from, to, players, courses] of cases) {
+    const w = command(text).wants.pop() || {};
+    assert.deepStrictEqual({ from: w.from, to: w.to, players: w.players, courses: w.courses }, { from, to, players, courses }, text);
+  }
 });
 
 // Winter daylight tee times end around 2:30 PM here, so "6-8pm" or "twilight" in December can never match. The bot used to
 // say "Got it" and then watch nothing; now it says so right away, and "list" marks it.
 test('Discord commands: a window that is all after dark gets a heads-up with that day\'s daylight hours', () => {
-  const orig = fs.readFileSync(path.join(dir, 'wants.json'), 'utf8');
-  const run = (text, wants = []) => {
-    const c = JSON.parse(orig); c.wants = wants; fs.writeFileSync(path.join(dir, 'wants.json'), JSON.stringify(c));
-    const r = cp.spawnSync('node', ['commands.js', '--text', text], { cwd: dir, env: { ...process.env, GCAL_SA_KEY: '', DISCORD_WEBHOOK_URL: '' }, encoding: 'utf8' });
-    assert.ok([0, 3].includes(r.status), r.stderr); return r.stdout;
-  };
-  try {
-    const dark = run('watch 2099-12-12 6-8pm for 4');
-    assert.match(dark, /Got it – watching Sat, Dec 12 6:00 PM–8:00 PM for 4/);
-    assert.match(dark, /⚠ Sat, Dec 12: tee times only count from 7:\d\d AM to 2:\d\d PM that day \(sunrise to 2 hours before sunset\), so 6:00 PM–8:00 PM can't match\. Send an earlier window to replace it, e\.g\. "watch Sat 10-1 for 4"/);
-    assert.doesNotMatch(run('watch 2099-12-12 9-11 for 4'), /⚠/, 'a daylight window gets no warning');
-    assert.doesNotMatch(run('watch 2099-06-13 6-8pm for 2'), /⚠/, 'in June 6 PM is still daylight (sunset ~8:30 PM)');
-    const list = run('list', [{ date: '2099-12-12', from: '18:00', to: '20:00', players: 4 }, { date: '2099-12-13', from: '09:00', to: '11:00', players: 2 }]);
-    assert.match(list, /• Sat, Dec 12 .* ⚠ outside daylight \(7:\d\d AM to 2:\d\d PM\), can't match/);
-    assert.strictEqual((list.match(/⚠/g) || []).length, 1, 'only the dark one is marked');
-  } finally { fs.writeFileSync(path.join(dir, 'wants.json'), orig); }
+  const run = (text, wants) => command(text, wants).out;
+  const dark = run('watch 2099-12-12 6-8pm for 4');
+  assert.match(dark, /Got it – watching Sat, Dec 12 6:00 PM–8:00 PM for 4/);
+  assert.match(dark, /⚠ Sat, Dec 12: tee times only count from 7:\d\d AM to 2:\d\d PM that day \(sunrise to 2 hours before sunset\), so 6:00 PM–8:00 PM can't match\. Send an earlier window to replace it, e\.g\. "watch Sat 10-1 for 4"/);
+  assert.doesNotMatch(run('watch 2099-12-12 9-11 for 4'), /⚠/, 'a daylight window gets no warning');
+  assert.doesNotMatch(run('watch 2099-06-13 6-8pm for 2'), /⚠/, 'in June 6 PM is still daylight (sunset ~8:30 PM)');
+  const list = run('list', [{ date: '2099-12-12', from: '18:00', to: '20:00', players: 4 }, { date: '2099-12-13', from: '09:00', to: '11:00', players: 2 }]);
+  assert.match(list, /• Sat, Dec 12 .* ⚠ outside daylight \(7:\d\d AM to 2:\d\d PM\), can't match/);
+  assert.strictEqual((list.match(/⚠/g) || []).length, 1, 'only the dark one is marked');
 });

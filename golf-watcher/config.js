@@ -139,8 +139,12 @@ function checkConfig(cfg) {
   return problems;
 }
 
+// Where wants.json lives. GOLF_WANTS_FILE points the scripts at another copy, so the tests (which node --test runs in
+// parallel) each use their own temp file instead of rewriting the committed one while another test reads it.
+const wantsFile = () => process.env.GOLF_WANTS_FILE || 'wants.json';
+
 // Reads and parses the file with a clear message for a JSON typo (which line, not just a position).
-function loadConfig(file = 'wants.json') {
+function loadConfig(file = wantsFile()) {
   const text = fs.readFileSync(file, 'utf8');
   try { return JSON.parse(text); }
   catch (e) {
@@ -150,10 +154,10 @@ function loadConfig(file = 'wants.json') {
   }
 }
 
-module.exports = { checkWant, checkWants, checkConfig, loadConfig, calendarWants, upcoming, sun, daylight, allDark };
+module.exports = { wantsFile, checkWant, checkWants, checkConfig, loadConfig, calendarWants, upcoming, sun, daylight, allDark };
 
 if (require.main === module) {
-  const file = process.argv[2] || 'wants.json';
+  const file = process.argv[2] || wantsFile();
   let cfg;
   try { cfg = loadConfig(file); } catch (e) { console.error('✗ ' + e.message); process.exit(1); }
   const cfgProblems = checkConfig(cfg);

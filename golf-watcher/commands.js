@@ -11,9 +11,9 @@
 'use strict';
 const fs = require('fs');
 const gcal = require('./gcal');   // when configured, the "Personal: golf watch" calendar event is the source of truth (shared with the app and Pocket)
-const { calendarWants, daylight, allDark } = require('./config');
+const { calendarWants, daylight, allDark, wantsFile } = require('./config');
 const TZ = 'America/Denver';
-const WANTS = 'wants.json', STATE = 'state/discord.json', COURSES = 'state/courses.json';
+const WANTS = wantsFile(), STATE = 'state/discord.json', COURSES = 'state/courses.json';
 // secrets pasted from a clipboard can carry a line break or a second copy – keep the first word only
 const one = v => String(v || '').split(/\s+/).filter(Boolean)[0] || '';
 const token = one(process.env.DISCORD_BOT_TOKEN), channel = one(process.env.DISCORD_CHANNEL_ID), hook = one(process.env.DISCORD_WEBHOOK_URL);
