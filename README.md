@@ -9,6 +9,32 @@ Every 5 minutes (5 AM–10 PM Denver), a GitHub Actions job reads public tee she
 
 This repo is public so Actions minutes are free. Part of [My Life](https://github.com/lostak/my-life) (private).
 
+## Editing `wants.json` by hand
+```json
+{
+  "timezone": "America/Denver",
+  "center": { "lat": 39.7294, "lng": -104.8319 },
+  "radiusMiles": 40,
+  "exclude": "Par 3|9 Hole|Executive",
+  "wants": [
+    { "date": "2026-12-12", "from": "07:00", "to": "11:00", "players": 4 },
+    { "date": "2026-12-13", "from": "13:00", "to": "16:00", "players": 2, "courses": ["Kennedy", "Wellshire"] }
+  ]
+}
+```
+| Field | What it means |
+|---|---|
+| `date` | The day to watch, `YYYY-MM-DD`. Past days are ignored. |
+| `from`, `to` | The tee-time window, 24-hour `HH:MM` (1 PM is `13:00`). Trimmed to daylight: sunrise to 2 hours before sunset. |
+| `players` | 1 to 4 (default 2). Only times with that many open spots count. |
+| `courses` | Optional. Only these courses for this day; leave it out for the usual courses. |
+| `radiusMiles`, `center` | Which GolfNow courses are read (miles from the center point). |
+| `exclude` | Course names never alerted on, separated by `\|` (9-hole loops, par 3s). |
+
+Check a change before pushing: `cd golf-watcher && node config.js`. It prints `✓ wants.json looks good` or one plain-English line per problem
+(a JSON typo with its line number, `11:00`–`09:00` backwards, 5 players, a date that doesn't exist). The tests run the same check on every push
+that touches `wants.json`. While watching, a broken want is skipped with the reason in the run log, and the other days keep being watched.
+
 ## Discord commands and daily report
 Post in the Discord golf channel (`tick.yml` reads it every ~5 minutes):
 `watch Sat 7-11 for 4` · `watch Sat and Sun morning for 2 at Murphy Creek, Meadow Hills` · `tee time Nov 14 7:30-10 for 3 at Wellshire` · `stop Sat` · `stop all` · `list`.
