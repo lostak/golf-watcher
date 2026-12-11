@@ -12,6 +12,55 @@ const clock = s => { const m = typeof s === 'string' && s.trim().match(/^(\d{1,2
 const regexError = s => { try { new RegExp(s, 'i'); return null; } catch (e) { return e.message.replace(/^Invalid regular expression: (\/.*\/\w*: )?/, ''); } };
 const label = (w, i, name = 'wants') => `${name}[${i}]` + (w && typeof w === 'object' && w.date ? ` (${w.date}${w.from || w.to ? ' ' + (w.from || '?') + '-' + (w.to || '?') : ''})` : '');
 
+// NOAA sunrise/sunset for Denver, returns minutes after local midnight (MST/MDT per date, from `tz`)
+function sun(dateStr, TZ = 'America/Denver') {
+  const lat = 39.74, lon = -104.99, [y, mo, d] = dateStr.split('-').map(Number);
+  const N = Math.floor(275 * mo / 9) - 2 * Math.floor((mo + 9) / 12) + d - 30;
+  const rad = Math.PI / 180, out = {};
+  for (const [k, rising] of [['rise', true], ['set', false]]) {
+    const lng = lon / 15, t = N + ((rising ? 6 : 18) - lng) / 24;
+    const M = 0.9856 * t - 3.289;
+    let L = M + 1.916 * Math.sin(M * rad) + 0.02 * Math.sin(2 * M * rad) + 282.634; L = (L % 360 + 360) % 360;
+    let RA = Math.atan(0.91764 * Math.tan(L * rad)) / rad; RA = (RA % 360 + 360) % 360;
+    RA = (RA + (Math.floor(L / 90) * 90 - Math.floor(RA / 90) * 90)) / 15;
+    const sinDec = 0.39782 * Math.sin(L * rad), cosDec = Math.cos(Math.asin(sinDec));
+    const cosH = (Math.cos(90.833 * rad) - sinDec * Math.sin(lat * rad)) / (cosDec * Math.cos(lat * rad));
+    let H = Math.acos(cosH) / rad; if (rising) H = 360 - H; H /= 15;
+    const T = H + RA - 0.06571 * t - 6.622;
+    const utc = ((T - lng) % 24 + 24) % 24;
+    const probe = new Date(Date.UTC(y, mo - 1, d, 12));
+    const off = (new Date(probe.toLocaleString('en-US', { timeZone: TZ })) - new Date(probe.toLocaleString('en-US', { timeZone: 'UTC' }))) / 3600000;
+    out[k] = Math.round((((utc + off) % 24) + 24) % 24 * 60);
+  }
+  return out;
+}
+
+const fmtMin = m => { const h = Math.floor(m / 60), mm = String(m % 60).padStart(2, '0'); return `${((h + 11) % 12) + 1}:${mm} ${h < 12 ? 'AM' : 'PM'}`; };
+const hm = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+// The watcher only counts tee times from sunrise to 2 hours before sunset. A want that sits entirely outside that
+// ("17:00-19:00" in December) can never match, so it's a broken watch.
+const daylight = (date, tz) => { const { rise, set } = sun(date, tz); return { first: rise, last: set - 120, text: `${fmtMin(rise)} to ${fmtMin(set - 120)}` }; };
+const allDark = (w, tz) => { const d = daylight(w.date, tz); return Math.max(hm(w.from), d.first) > Math.min(hm(w.to), d.last); };
+function darkProblem(w, tz, where) {
+  if (!allDark(w, tz)) return null;
+  const day = new Date(w.date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return `${where}: ${w.from}-${w.to} is ${hm(w.to) < daylight(w.date, tz).first ? 'before sunrise' : 'too close to or after sunset'} – on ${day} only tee times from ${daylight(w.date, tz).text} count (sunrise to 2 hours before sunset)`;
+}
+
+// Calendar "Personal: golf watch" event → wants. Each line looks like "WANT: 2026-12-12 07:00-11:00 4 players [at Kennedy; Wellshire]".
+// A WANT line that doesn't fit that shape is reported (it used to be ignored by the watcher but still counted by the gate).
+const WANT_LINE = /^\s*WANT:\s*(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})-(\d{1,2}:\d{2})\s+(\d)\s*players?(?:\s+(?:at|only)\s+(.+?))?\s*$/i;
+function calendarWants(text) {
+  const wants = [], problems = [];
+  for (const line of String(text || '').split('\n')) {
+    if (!/^\s*WANT:/i.test(line)) continue;
+    const m = line.match(WANT_LINE);
+    if (m) wants.push({ date: m[1], from: m[2].padStart(5, '0'), to: m[3].padStart(5, '0'), players: +m[4], courses: m[5] ? m[5].split(/\s*[;,]\s*/).filter(Boolean) : undefined });
+    else problems.push(`calendar line "${line.trim().slice(0, 80)}" isn't readable – write it like "WANT: 2026-12-12 07:00-11:00 4 players" (add " at Kennedy; Wellshire" for only those courses)`);
+  }
+  return { wants, problems };
+}
+
 // One want → { want: normalized copy } or { problems: [...] }. Normalizes "9:00" → "09:00" and "Kennedy, Wellshire" → ["Kennedy", "Wellshire"].
 function checkWant(w, i = 0, name = 'wants') {
   const where = label(w, i, name), problems = [];
@@ -38,12 +87,27 @@ function checkWant(w, i = 0, name = 'wants') {
 }
 
 // A list of wants → the good ones (normalized) plus a reason for each one left out. `name` labels them ("wants[2]").
-function checkWants(wants, name = 'wants') {
+// With { tz }, a want whose window is all outside daylight is left out too (it could never match).
+function checkWants(wants, name = 'wants', { tz } = {}) {
   if (wants == null) return { wants: [], problems: [] };
   if (!Array.isArray(wants)) return { wants: [], problems: ['"wants" should be a list: "wants": [ {…}, {…} ]'] };
   const good = [], problems = [];
-  wants.forEach((w, i) => { const r = checkWant(w, i, name); if (r.want) good.push(r.want); else problems.push(...r.problems); });
+  wants.forEach((w, i) => {
+    const r = checkWant(w, i, name), dark = r.want && tz && darkProblem(r.want, tz, label(w, i, name));
+    if (dark) problems.push(dark); else if (r.want) good.push(r.want); else problems.push(...r.problems);
+  });
   return { wants: good, problems };
+}
+
+// What the watcher will actually watch: wants that are readable, can match in daylight, and aren't in the past.
+// `days` is the distinct upcoming dates (the gate's count); `problems` says why each left-out want was left out.
+function upcoming({ fileWants, calendarText, tz = 'America/Denver', today }) {
+  const cal = calendarText == null ? { wants: [], problems: [] } : calendarWants(calendarText);
+  const c = checkWants(cal.wants, 'calendar WANT', { tz }), f = checkWants(fileWants, 'wants', { tz });
+  const wants = [...c.wants.map(w => ({ ...w, source: 'calendar' })), ...f.wants.map(w => ({ ...w, source: 'app' }))].filter(w => w.date >= today);
+  const past = d => d < today;   // a broken want for a day that's gone isn't worth a log line
+  const problems = [...cal.problems, ...c.problems, ...f.problems].filter(p => !past((p.match(/\((\d{4}-\d{2}-\d{2})/) || [])[1] || '9999'));
+  return { wants, days: [...new Set(wants.map(w => w.date))].sort(), problems };
 }
 
 // The area settings: anything wrong here would crash watch.js or quietly read the wrong courses.
@@ -86,13 +150,14 @@ function loadConfig(file = 'wants.json') {
   }
 }
 
-module.exports = { checkWant, checkWants, checkConfig, loadConfig };
+module.exports = { checkWant, checkWants, checkConfig, loadConfig, calendarWants, upcoming, sun, daylight, allDark };
 
 if (require.main === module) {
   const file = process.argv[2] || 'wants.json';
   let cfg;
   try { cfg = loadConfig(file); } catch (e) { console.error('✗ ' + e.message); process.exit(1); }
-  const problems = [...checkConfig(cfg), ...checkWants(cfg.wants).problems];
+  const cfgProblems = checkConfig(cfg);
+  const problems = [...cfgProblems, ...checkWants(cfg.wants, 'wants', { tz: cfgProblems.length ? undefined : cfg.timezone || 'America/Denver' }).problems];
   if (problems.length) { console.error(`✗ ${file}: ${problems.length} problem${problems.length > 1 ? 's' : ''}\n` + problems.map(p => '  • ' + p).join('\n')); process.exit(1); }
   const n = (cfg.wants || []).length;
   console.log(`✓ ${file} looks good: ${n} want${n === 1 ? '' : 's'}.`);

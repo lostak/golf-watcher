@@ -1,13 +1,28 @@
-// Prints the number of upcoming wanted days (calendar + wants.json, which the Tee Watch app edits). Used by the workflow gate.
+// Prints the number of upcoming days the watcher will really watch (calendar + wants.json, which the Tee Watch app edits).
+// Used by the workflow gate (golf-watch.yml, tick.yml): 0 means "nothing to do, don't start a browser".
+// It uses the same config.upcoming() as watch.js, so a broken want (11:00-09:00, 5 players, an unreadable calendar WANT
+// line, a window that's all after dark) no longer counts as a day to watch. Why each one was left out goes to stderr.
+// A wants.json that watch.js would refuse (JSON typo, bad pattern) exits 1 with the reason, same as watch.js.
 'use strict';
-const fs = require('fs');
-const gcal = require('./gcal');
-const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Denver' });
-(async () => {
-  let wants = (JSON.parse(fs.readFileSync('wants.json', 'utf8')).wants || []);
+const config = require('./config');
+
+async function main() {
+  let cfg;
+  try { cfg = config.loadConfig('wants.json'); } catch (e) { console.error(e.message); return 1; }
+  const bad = config.checkConfig(cfg);
+  if (bad.length) { console.error('wants.json needs a fix:\n' + bad.map(p => '  • ' + p).join('\n')); return 1; }
+  const tz = cfg.timezone || 'America/Denver';
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: tz });
+  let calendarText = null;
+  const gcal = require('./gcal');
   if (gcal.ready) {
-    try { const ev = await gcal.findByTitle('Personal: golf watch', 'golf watch'); wants = wants.concat(ev ? [...(ev.description || '').matchAll(/^\s*WANT:\s*(\d{4}-\d{2}-\d{2})/gm)].map(m => ({ date: m[1] })) : []); }
+    try { const ev = await gcal.findByTitle('Personal: golf watch', 'golf watch'); calendarText = ev ? ev.description || '' : null; }
     catch (e) { console.error('calendar: ' + e.message.slice(0, 100)); }
   }
-  console.log(wants.filter(w => w.date >= today).length);
-})();
+  const { days, problems } = config.upcoming({ fileWants: cfg.wants, calendarText, tz, today });
+  for (const p of problems) console.error('Skipping ' + p);
+  console.log(days.length);
+  return 0;
+}
+
+if (require.main === module) main().then(code => { process.exitCode = code; });
