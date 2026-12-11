@@ -53,8 +53,8 @@ when that check ran, so an alert you missed can still be booked:
 • Sat, Dec 12 7:00 AM–11:00 AM for 4 – your usual courses
    ↳ 2 open now: Kennedy (Babe Lind / West) 7:10 AM $45, Wellshire 8:00 AM
 Last checked 4 min ago.
-``` With nothing being watched,
-a daily report (7:15 AM) lists the earliest daylight tee time per course for today, tomorrow and the weekend.
+```
+With nothing being watched, a daily report (7:15 AM) lists the earliest daylight tee time per course for today, tomorrow and the weekend.
 Secrets for this: `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID` (the golf channel), `DISCORD_WEBHOOK_URL`.
 
 ## One source of truth: Bradley's Google Calendar
