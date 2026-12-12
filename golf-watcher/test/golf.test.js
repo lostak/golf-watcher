@@ -159,3 +159,80 @@ test('Discord commands: a window already over today rolls to next week, or is no
   const list = command('list', [{ date: '2099-06-13', from: '07:00', to: '11:00', players: 4 }, { date: '2099-06-14', from: '07:00', to: '11:00', players: 2 }], at).out;
   assert.match(list, /• Sat, Jun 13 7:00 AM–11:00 AM for 4 – your usual courses\n   ↳ over for today, no longer checked\n• Sun, Jun 14/);
 });
+
+// "weekends this month", "every Saturday in July", "Sat and Sun mornings for the next 3 weeks": one ordinary watch per day
+// (plain WANT lines, so the calendar, My Life and the Tee Watch app need nothing new). GOLF_NOW: Wed, Jun 10 2099, 9 AM Denver.
+test('Discord commands: repeating days ("weekends this month", "every Saturday in July") become one watch per day', () => {
+  const at = { env: { GOLF_NOW: '2099-06-10T15:00:00Z' } };
+  const cases = [
+    ['weekends this month 7-11 for 4', ['06-13', '06-14', '06-20', '06-21', '06-27', '06-28'], '07:00', '11:00', 4],
+    ['every Saturday in July morning', ['07-04', '07-11', '07-18', '07-25'], '07:00', '11:00', 2],
+    ['Sat and Sun mornings for the next 3 weeks', ['06-13', '06-14', '06-20', '06-21', '06-27', '06-28'], '07:00', '11:00', 2],   // "3 weeks" is not a party of 3
+    ['next 2 Sundays after 12', ['06-14', '06-21'], '12:00', '21:00', 2],                                                         // "2 Sundays" is not 2 o'clock
+    ['next 2 weekends 7-11 foursome', ['06-13', '06-14', '06-20', '06-21'], '07:00', '11:00', 4],
+    ['weekdays next week before 10', ['06-15', '06-16', '06-17', '06-18', '06-19'], '05:00', '10:00', 2],
+    ['every day this week 8-10', ['06-10', '06-11', '06-12', '06-13', '06-14'], '08:00', '10:00', 2],
+    ['Sundays 1-4 for 3', ['06-14', '06-21', '06-28', '07-05'], '13:00', '16:00', 3],                                           // no span: the next 4 weeks
+    ['Tue next week 7-11', ['06-16'], '07:00', '11:00', 2],
+    ['this weekend morning', ['06-13', '06-14'], '07:00', '11:00', 2],                                                          // unchanged: one weekend
+    ['watch Sat 7-11 for 4', ['06-13'], '07:00', '11:00', 4],                                                                   // unchanged: one Saturday
+  ];
+  for (const [text, days, from, to, players] of cases) {
+    const { wants } = command(text, [], at);
+    assert.deepStrictEqual(wants.map(w => w.date.slice(5)), days, text);
+    for (const w of wants) assert.deepStrictEqual({ from: w.from, to: w.to, players: w.players }, { from, to, players }, text);
+  }
+  const r = command('weekends this month 7-11 for 4 at Kennedy', [], at);
+  assert.match(r.out, /Got it – watching 6 days, 7:00 AM–11:00 AM for 4 – only Kennedy: Sat, Jun 13 · Sun, Jun 14 · Sat, Jun 20 · Sun, Jun 21 · Sat, Jun 27 · Sun, Jun 28\./);
+  assert.match(r.out, /"stop weekends" to cancel/);
+  assert.ok(r.wants.every(w => w.courses.join() === 'Kennedy'));
+
+  const many = command('every weekday 8-10', [], at);
+  assert.strictEqual(many.wants.length, 10, 'capped at 10 days: each one is another tee-sheet read every 5 minutes');
+  assert.match(many.out, /That's the first 10 .*the other 10 come after Tue, Jun 23, so send it again closer to then\./);
+
+  const mixed = command('weekends this month 2-4pm', [{ date: '2099-06-13', from: '07:00', to: '11:00', players: 4 }], at);
+  assert.match(mixed.out, /watching 6 days, 2:00 PM–4:00 PM: Sat, Jun 13 \(for 4\) · Sun, Jun 14 \(for 2\)/, 'a day that kept its party size says so');
+
+  const late = command('weekends this month', [], { env: { GOLF_NOW: '2099-06-29T15:00:00Z' } });
+  assert.deepStrictEqual(late.wants, []);
+  assert.match(late.out, /No weekends left this month, so nothing changed\./);
+});
+
+test('Discord commands: "stop Saturdays" stops every watched Saturday; a span stops only those', () => {
+  const at = { env: { GOLF_NOW: '2099-06-10T15:00:00Z' } };
+  const w = (date, courses) => ({ date, from: '07:00', to: '11:00', players: 2, ...(courses ? { courses } : {}) });
+  const wants = [w('2099-06-13'), w('2099-06-14'), w('2099-06-20', ['Kennedy']), w('2099-07-11'), w('2099-09-05'), w('2099-06-16')];
+  assert.deepStrictEqual(command('stop Saturdays', wants, at).wants.map(x => x.date), ['2099-06-14', '2099-06-16'], 'Jul 11 and Sep 5 too, not just the next 4 weeks');
+  assert.deepStrictEqual(command('stop weekends in July', wants, at).wants.map(x => x.date), ['2099-06-13', '2099-06-14', '2099-06-20', '2099-09-05', '2099-06-16']);
+  assert.deepStrictEqual(command('stop every weekend', wants, at).wants.map(x => x.date), ['2099-06-16']);
+  const none = command('stop all Fridays', wants, at);
+  assert.strictEqual(none.wants.length, wants.length, '"all" next to a day name is not "stop all"');
+  assert.match(none.out, /Nothing matched that\./);
+});
+
+// Today's window is over (Sat 1:05 PM): a repeating watch just starts with the next day instead of rolling to next week.
+test('Discord commands: a repeating watch skips today once today\'s window is over', () => {
+  const r = command('weekends this month 7-11 for 4', [], { env: { GOLF_NOW: '2099-06-13T19:05:00Z' } });
+  assert.deepStrictEqual(r.wants.map(w => w.date.slice(5)), ['06-14', '06-20', '06-21', '06-27', '06-28']);
+  assert.match(r.out, /7:00 AM–11:00 AM today is already over \(it's 1:05 PM\), so today is skipped\./);
+});
+
+// Ten watched days, each with a long booking link, ran past Discord's 2,000-character limit and the reply was cut mid-line.
+test('Discord "list" and "stop" replies stay inside one Discord message', () => {
+  const at = '2099-06-10T15:00:00Z', dates = Array.from({ length: 10 }, (_, i) => `2099-06-${String(11 + i).padStart(2, '0')}`);
+  const wants = dates.map(date => ({ date, from: '07:00', to: '11:00', players: 2 }));
+  const link = n => `https://www.example.com/tee-times/facility/12345-a-very-long-demo-course-name-golf-club/search#date=Jun+${n}+2099&players=2&holes=18&rate=all`;
+  const app = { checked: new Date(Date.now() - 60000).toISOString(), wants,
+    found: dates.flatMap(date => [480, 500, 520].map(min => ({ date, min, course: 'Demo Links Golf Course', spots: 4, price: 40, link: link(date.slice(8)) }))) };
+  const reply = out => (out.match(/reply: ([\s\S]*?)\n\d+ message\(s\)/) || out.match(/reply: ([\s\S]*?)\nwants\.json changed/))[1];
+  const list = reply(command('list', wants, { env: { GOLF_NOW: at }, app }).out);
+  assert.ok(list.length <= 1990, `list is ${list.length} characters`);
+  assert.match(list, /• Sun, Jun 14 7:00 AM–11:00 AM for 2 – your usual courses\n   ↳ 3 open now: Demo Links 8:00 AM \$40, \+2 more/, 'links dropped, every day still listed');
+  assert.match(list, /Last checked 1 min ago\.\nYour usual courses:/);
+
+  const big = Array.from({ length: 40 }, (_, i) => ({ date: `2099-${String(7 + Math.floor(i / 28)).padStart(2, '0')}-${String(1 + i % 28).padStart(2, '0')}`, from: '07:00', to: '11:00', players: 4, courses: ['Kennedy', 'Wellshire', 'City Park'] }));
+  const stop = reply(command('stop Sat', [...wants, ...big], { env: { GOLF_NOW: at } }).out);
+  assert.ok(stop.length <= 1990, `stop reply is ${stop.length} characters`);
+  assert.match(stop, /\n…and \d+ more days \(the Tee Watch app shows them all\)$/);
+});
