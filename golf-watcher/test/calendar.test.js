@@ -60,3 +60,29 @@ test('gate.js counts the calendar WANT days, through a Calendar 503', () => {
   assert.match(r.stderr, /Skipping .*2099-06-14/);
   assert.strictEqual(r.google.calls.length, 2, 'the 503 was retried');
 });
+
+test('a price cap goes to the calendar as a MAX PRICE line under its WANT line; other days\' caps are kept, a stopped day\'s goes with it', () => {
+  const before = 'Demo note\nCOURSE: Demo Links\nWANT: 2099-06-13 07:00-11:00 4 players\nMAX PRICE: 2099-06-13 07:00-11:00 $50\nWANT: 2099-06-14 08:00-10:00 2 players\nMAX PRICE: 2099-06-14 08:00-10:00 $35\nGOLF-WATCH';
+  const r = run('commands.js', ['--text', 'watch Sun 13-16 for 2 at Wellshire under $40'], { events: [golfWatch(before)] });
+  assert.strictEqual(r.status, 3, r.stderr);
+  const d = r.google.events[0].description.split('\n');
+  assert.deepStrictEqual(d.slice(0, 2), ['Demo note', 'COURSE: Demo Links']);
+  const under = (want, cap) => { const k = d.indexOf(want); return k > 0 && d[k + 1] === cap; };
+  assert.ok(under('WANT: 2099-06-13 07:00-11:00 4 players', 'MAX PRICE: 2099-06-13 07:00-11:00 $50') && under('WANT: 2099-06-14 08:00-10:00 2 players', 'MAX PRICE: 2099-06-14 08:00-10:00 $35'), d.join(' | '));
+  assert.strictEqual(d.filter(l => l.startsWith('MAX PRICE:')).length, 3, 'existing caps kept once');
+  const i = d.findIndex(l => / 13:00-16:00 2 players at Wellshire$/.test(l));
+  assert.ok(i > 0 && /^MAX PRICE: \d{4}-\d{2}-\d{2} 13:00-16:00 \$40$/.test(d[i + 1]), d.join(' | '));
+  const stop = run('commands.js', ['--text', 'stop 2099-06-13'], { events: [golfWatch(before)] });
+  assert.strictEqual(stop.status, 3, stop.stderr);
+  assert.doesNotMatch(stop.google.events[0].description, /2099-06-13/, 'the WANT line and its cap both go');
+  assert.match(stop.google.events[0].description, /MAX PRICE: 2099-06-14 08:00-10:00 \$35/);
+  const list = run('commands.js', ['--text', 'list'], { events: [golfWatch(before)] });
+  assert.match(list.stdout, /Sat, Jun 13 7:00 AM–11:00 AM for 4 up to \$50/);
+});
+
+test('gate.js counts a capped calendar watch like any other (the cap never makes a WANT line unreadable)', () => {
+  const r = run('gate.js', [], { events: [golfWatch('WANT: 2099-06-13 07:00-11:00 4 players\nMAX PRICE: 2099-06-13 07:00-11:00 $50\nWANT: 2099-06-14 07:00-11:00 2 players under $40\nGOLF-WATCH')] });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.stdout.trim(), '2');
+  assert.doesNotMatch(r.stderr, /Skipping/);
+});

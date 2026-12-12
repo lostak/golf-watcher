@@ -49,8 +49,37 @@ function openFor(w, found, tz, { today, nowMin } = {}) {
   const d = daylight(w.date, tz), from = Math.max(hm(w.from), d.first), to = Math.min(hm(w.to), d.last);
   const keys = (w.courses || []).map(courseKey).filter(Boolean);
   return (Array.isArray(found) ? found : []).filter(f => f && f.date === w.date && f.min >= from && f.min <= to && f.spots >= (w.players || 2) &&
-    (!keys.length || keys.some(k => courseKey(f.course).includes(k))) && !(f.date === today && nowMin != null && f.min < nowMin))
+    (!keys.length || keys.some(k => courseKey(f.course).includes(k))) && priceFits(f.price, w.maxPrice) && !(f.date === today && nowMin != null && f.min < nowMin))
     .sort((a, b) => a.min - b.min);
+}
+
+// ---- price caps: "watch Sat 7-11 for 4 under $50" ----
+// A cap is per player, like the greens fee the tee sheets list (GolfNow's rate, Chronogolf's and ForeUP's green fee,
+// MemberSports' price). A tee time over the cap is left out; one whose tee sheet lists no price is kept and marked
+// "price not listed", so a cap never hides a time you can't judge.
+// "$45", 45, "45.50" → 45 / 45.5; nothing, 0, "free", NaN → undefined (no price listed)
+const money = v => { const n = typeof v === 'string' ? parseFloat(v.replace(/[$,\s]/g, '')) : v; return typeof n === 'number' && isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : undefined; };
+const priceFits = (price, max) => !(max > 0) || money(price) == null || money(price) <= max;
+// a tee time that a capped watch let through without a price
+const priceUnknown = (price, max) => max > 0 && money(price) == null;
+const fmtMoney = n => '$' + (Number.isInteger(n) ? n : n.toFixed(2));
+// The cap phrases Discord commands and calendar lines understand: "under $50", "max $50", "$50 or less", "up to 50 bucks",
+// "no more than $60", "$40 max". Returns { max, match } or null; "any price" / "no max" gives { max: 0 } (clears a cap).
+const CAP_PHRASES = [
+  /\b(?:under|max(?:imum)?|below|less than|up to|no more than|at most|cap(?:ped)?(?: (?:at|of))?|price cap|budget(?: of)?)\s*\$\s*(\d{1,4}(?:\.\d{1,2})?)/i,
+  /(?:<=?|≤)\s*\$\s*(\d{1,4}(?:\.\d{1,2})?)/i,
+  /\$\s*(\d{1,4}(?:\.\d{1,2})?)\s*(?:or (?:less|under|cheaper|below)|and under|max(?:imum)?|tops|cap|or so max)\b/i,
+  /\b(?:under|max(?:imum)?|below|less than|up to|no more than|at most)\s+(\d{1,4}(?:\.\d{1,2})?)\s*(?:dollars|bucks)\b/i,
+  /\b(\d{1,4}(?:\.\d{1,2})?)\s*(?:dollars|bucks)\s+(?:or (?:less|under)|max|tops)\b/i,
+];
+function parseCap(text) {
+  const s = String(text || '');
+  for (const re of CAP_PHRASES) { const m = s.match(re); if (m && +m[1] > 0) return { max: Math.round(+m[1] * 100) / 100, match: m[0] }; }
+  // "for 4 under 50": with no $, a number too big to be a time or a party size (22+) is a price too
+  const bare = s.match(/\b(?:under|max(?:imum)?|below|less than|up to|no more than|at most)\s+(\d{2,3})\b(?!\s*(?::|am|pm|a\b|p\b|min|minutes|holes?|players?|people))/i);
+  if (bare && +bare[1] >= 22) return { max: +bare[1], match: bare[0] };
+  const any = s.match(/\b(?:any price|no (?:price )?(?:cap|max|limit)|whatever (?:it )?costs?|price doesn'?t matter)\b/i);
+  return any ? { max: 0, match: any[0] } : null;
 }
 
 // "Now" where the watcher lives: today's date and minutes after local midnight. GOLF_NOW (an ISO time) stands in for the
@@ -75,17 +104,30 @@ function darkProblem(w, tz, where) {
 
 // Calendar "Personal: golf watch" event → wants. Each line looks like "WANT: 2026-12-12 07:00-11:00 4 players [at Kennedy; Wellshire]".
 // A WANT line that doesn't fit that shape is reported (it used to be ignored by the watcher but still counted by the gate).
+// A price cap is its own line, "MAX PRICE: 2026-12-12 07:00-11:00 $50", matched to the WANT line by day and window: a
+// watcher from before caps reads WANT lines strictly and keeps lines it doesn't know, so this shape never breaks one.
+// My Life (web, Android, desktop) writes the same lines. A cap on the WANT line itself ("4 players under $50") is read too.
 const WANT_LINE = /^\s*WANT:\s*(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})-(\d{1,2}:\d{2})\s+(\d)\s*players?(?:\s+(?:at|only)\s+(.+?))?\s*$/i;
+const CAP_LINE = /^\s*MAX PRICE:\s*(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})-(\d{1,2}:\d{2})\s+\$?\s*(\d+(?:\.\d+)?)/i;
+const winKey = (date, from, to) => `${date} ${String(from).padStart(5, '0')}-${String(to).padStart(5, '0')}`;
 function calendarWants(text) {
-  const wants = [], problems = [];
-  for (const line of String(text || '').split('\n')) {
+  const wants = [], problems = [], lines = String(text || '').split('\n'), caps = {};
+  for (const line of lines) { const m = line.match(CAP_LINE); if (m && +m[4] > 0) caps[winKey(m[1], m[2], m[3])] = Math.round(+m[4] * 100) / 100; }
+  for (const line of lines) {
     if (!/^\s*WANT:/i.test(line)) continue;
-    const m = line.match(WANT_LINE);
-    if (m) wants.push({ date: m[1], from: m[2].padStart(5, '0'), to: m[3].padStart(5, '0'), players: +m[4], courses: m[5] ? m[5].split(/\s*[;,]\s*/).filter(Boolean) : undefined });
-    else problems.push(`calendar line "${line.trim().slice(0, 80)}" isn't readable – write it like "WANT: 2026-12-12 07:00-11:00 4 players" (add " at Kennedy; Wellshire" for only those courses)`);
+    const cap = parseCap(line.replace(/^\s*WANT:\s*\S+\s+\S+/, ' '));   // after the day and window, so "07:00-11:00" is never read as one
+    const m = (cap ? line.replace(cap.match, ' ') : line).match(WANT_LINE);
+    if (!m) { problems.push(`calendar line "${line.trim().slice(0, 80)}" isn't readable – write it like "WANT: 2026-12-12 07:00-11:00 4 players" (add " at Kennedy; Wellshire" for only those courses)`); continue; }
+    const w = { date: m[1], from: m[2].padStart(5, '0'), to: m[3].padStart(5, '0'), players: +m[4], courses: m[5] ? m[5].split(/\s*[;,]\s*/).filter(Boolean) : undefined };
+    const max = cap ? cap.max : caps[winKey(w.date, w.from, w.to)];
+    if (max > 0) w.maxPrice = max;
+    wants.push(w);
   }
   return { wants, problems };
 }
+// One want → its calendar lines: the WANT line, then its MAX PRICE line when it has a cap.
+const wantLines = w => [`WANT: ${w.date} ${w.from}-${w.to} ${w.players} player${w.players > 1 ? 's' : ''}${w.courses && w.courses.length ? ' at ' + w.courses.join('; ') : ''}`,
+  ...(w.maxPrice > 0 ? [`MAX PRICE: ${winKey(w.date, w.from, w.to)} ${fmtMoney(w.maxPrice)}`] : [])];
 
 // One want → { want: normalized copy } or { problems: [...] }. Normalizes "9:00" → "09:00" and "Kennedy, Wellshire" → ["Kennedy", "Wellshire"].
 function checkWant(w, i = 0, name = 'wants') {
@@ -106,9 +148,15 @@ function checkWant(w, i = 0, name = 'wants') {
     if (courses.some(c => typeof c !== 'string')) problems.push(`${where}: every entry in "courses" should be a course name (text)`);
     courses = courses.filter(Boolean);
   }
+  let maxPrice = w.maxPrice;
+  if (maxPrice != null && maxPrice !== '' && maxPrice !== 0) {
+    maxPrice = money(maxPrice);
+    if (maxPrice == null) problems.push(`${where}: "maxPrice" ${JSON.stringify(w.maxPrice)} should be a dollar amount a player, e.g. 50 (leave it out for any price)`);
+  } else maxPrice = undefined;
   if (problems.length) return { problems };
   const want = { ...w, date: w.date, from, to, players };
   if (courses && courses.length) want.courses = courses; else delete want.courses;
+  if (maxPrice) want.maxPrice = maxPrice; else delete want.maxPrice;
   return { want };
 }
 
@@ -184,7 +232,7 @@ function loadConfig(file = wantsFile()) {
   }
 }
 
-module.exports = { wantsFile, localNow, overToday, openFor, checkWant, checkWants, checkConfig, loadConfig, calendarWants, upcoming, sun, daylight, allDark };
+module.exports = { wantsFile, localNow, overToday, openFor, priceFits, priceUnknown, money, fmtMoney, parseCap, wantLines, checkWant, checkWants, checkConfig, loadConfig, calendarWants, upcoming, sun, daylight, allDark };
 
 if (require.main === module) {
   const file = process.argv[2] || wantsFile();

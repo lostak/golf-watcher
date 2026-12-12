@@ -18,7 +18,7 @@ This repo is public so Actions minutes are free. Part of [My Life](https://githu
   "exclude": "Par 3|9 Hole|Executive",
   "wants": [
     { "date": "2026-12-12", "from": "07:00", "to": "11:00", "players": 4 },
-    { "date": "2026-12-13", "from": "13:00", "to": "16:00", "players": 2, "courses": ["Kennedy", "Wellshire"] }
+    { "date": "2026-12-13", "from": "13:00", "to": "16:00", "players": 2, "courses": ["Kennedy", "Wellshire"], "maxPrice": 50 }
   ]
 }
 ```
@@ -28,6 +28,7 @@ This repo is public so Actions minutes are free. Part of [My Life](https://githu
 | `from`, `to` | The tee-time window, 24-hour `HH:MM` (1 PM is `13:00`). Trimmed to daylight: sunrise to 2 hours before sunset. |
 | `players` | 1 to 4 (default 2). Only times with that many open spots count. |
 | `courses` | Optional. Only these courses for this day; leave it out for the usual courses. |
+| `maxPrice` | Optional. Most you'll pay a player, in dollars. Times over it aren't sent; leave it out for any price. |
 | `radiusMiles`, `center` | Which GolfNow courses are read (miles from the center point). |
 | `exclude` | Course names never alerted on, separated by `\|` (9-hole loops, par 3s). |
 
@@ -52,7 +53,7 @@ only Sunday. (`GOLF_NOW=2099-06-13T19:05:00Z` pins the clock for the scripts; th
 
 ## Discord commands and daily report
 Post in the Discord golf channel (`tick.yml` reads it every ~5 minutes):
-`watch Sat 7-11 for 4` · `watch Sat and Sun morning for 2 at Murphy Creek, Meadow Hills` · `tee time Nov 14 7:30-10 for 3 at Wellshire` · `weekends this month 7-11 for 4` · `stop Sat` · `stop all` · `list`.
+`watch Sat 7-11 for 4` · `watch Sat 7-11 for 4 under $50` · `watch Sat and Sun morning for 2 at Murphy Creek, Meadow Hills` · `tee time Nov 14 7:30-10 for 3 at Wellshire` · `weekends this month 7-11 for 4` · `stop Sat` · `stop all` · `list`.
 The bot replies in the channel and the watcher starts checking within a few minutes.
 `list` also shows what the last check found open for each watched day (up to 3 times, each linked to its booking page) and
 when that check ran, so an alert you missed can still be booked:
@@ -63,6 +64,21 @@ Last checked 4 min ago.
 ```
 A long `list` drops the booking links before it would run past Discord's 2,000 characters, then ends with
 `…and N more days` instead of being cut off mid-line.
+
+**A price cap per watch.** Add `under $50`, `max $50`, `$50 or less` or `up to 50 bucks` to a watch, e.g.
+`watch Sat 7-11 for 4 under $50`. The cap is a player, like the greens fee on the tee sheet. A tee time over it isn't sent, isn't
+in `list`, and isn't written to the calendar. Every source here usually lists a price: GolfNow's rate, MemberSports' price
+(Denver Golf, Foothills, CommonGround, Coal Creek), and Chronogolf's and ForeUP's green fee. When a tee sheet shows no price,
+the time still comes through, marked **price not listed**, so a cap never hides a time you couldn't judge. `Sat max $40` on a
+watched day changes only its cap. `Sat any price` clears it. A new window or party size for that day keeps the cap.
+In the calendar the cap is its own line, right under its watch:
+```
+WANT: 2026-12-12 07:00-11:00 4 players
+MAX PRICE: 2026-12-12 07:00-11:00 $50
+```
+It's a separate line on purpose: a watcher from before caps reads `WANT:` lines strictly and keeps lines it doesn't know, so it
+still watches the day and just ignores the cap. My Life (web, Android, desktop) reads and writes the same line. A cap written on
+the `WANT:` line itself (`… 4 players under $50`) is read too.
 
 **Watch many days at once.** Name repeating days and a span, and the bot adds one ordinary watch per day (plain `WANT:` lines,
 so the calendar, My Life and the Tee Watch app show them like any other):
