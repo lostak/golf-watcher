@@ -52,7 +52,7 @@ only Sunday. (`GOLF_NOW=2099-06-13T19:05:00Z` pins the clock for the scripts; th
 
 ## Discord commands and daily report
 Post in the Discord golf channel (`tick.yml` reads it every ~5 minutes):
-`watch Sat 7-11 for 4` · `watch Sat and Sun morning for 2 at Murphy Creek, Meadow Hills` · `tee time Nov 14 7:30-10 for 3 at Wellshire` · `stop Sat` · `stop all` · `list`.
+`watch Sat 7-11 for 4` · `watch Sat and Sun morning for 2 at Murphy Creek, Meadow Hills` · `tee time Nov 14 7:30-10 for 3 at Wellshire` · `weekends this month 7-11 for 4` · `stop Sat` · `stop all` · `list`.
 The bot replies in the channel and the watcher starts checking within a few minutes.
 `list` also shows what the last check found open for each watched day (up to 3 times, each linked to its booking page) and
 when that check ran, so an alert you missed can still be booked:
@@ -61,6 +61,24 @@ when that check ran, so an alert you missed can still be booked:
    ↳ 2 open now: Kennedy (Babe Lind / West) 7:10 AM $45, Wellshire 8:00 AM
 Last checked 4 min ago.
 ```
+A long `list` drops the booking links before it would run past Discord's 2,000 characters, then ends with
+`…and N more days` instead of being cut off mid-line.
+
+**Watch many days at once.** Name repeating days and a span, and the bot adds one ordinary watch per day (plain `WANT:` lines,
+so the calendar, My Life and the Tee Watch app show them like any other):
+
+| You post | Watches |
+|---|---|
+| `weekends this month 7-11 for 4` | every Saturday and Sunday left this month, 7–11 AM |
+| `every Saturday in January morning` | each January Saturday, 7–11 AM |
+| `Sat and Sun mornings for the next 3 weeks` | 6 days (the `3` is a span, not a party size) |
+| `next 2 Sundays after 12` · `weekdays next week before 10` · `every day this week 8-10` | what it says |
+| `Sundays 1-4 for 3` (no span) | the next 4 weeks |
+
+Up to 10 days per command (each day is another tee-sheet read every 5 minutes); the bot says when it stopped short.
+If today's window is already over, today is skipped. `stop Saturdays` / `stop weekends` stops every watched day that falls
+on one; `stop weekends in January` only those.
+
 With nothing being watched, a daily report (7:15 AM) lists the earliest daylight tee time per course for today, tomorrow and the weekend.
 Secrets for this: `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID` (the golf channel), `DISCORD_WEBHOOK_URL`.
 

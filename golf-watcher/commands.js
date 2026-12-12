@@ -6,6 +6,7 @@
 //   watch Sat 9-10 for 4 at Kennedy             → Saturday 9:00–10:00, 4 players, ONLY Kennedy
 //   kennedy saturday morning foursome / wellshire or city park tomorrow after 2 for 2 / this weekend before 11
 //   no course named                              → that day uses the usual course list (calendar COURSE lines)
+//   weekends this month 7-11 for 4 / every Saturday in January / next 2 Sundays → one watch per day (up to 10)
 //   stop Sat / stop Kennedy / stop Kennedy Sat / stop all · list · courses · report · help
 // Exit code 3 means wants.json changed (the workflow then commits and wakes the watcher).
 'use strict';
@@ -80,6 +81,47 @@ function parseDates(text) {
   for (const d of weekdays) if (!out.some(x => dow(x) === dow(d))) out.push(d);
   return [...new Set(out)].filter(d => d >= t).sort();
 }
+// "weekends this month", "every Saturday in January", "Sat and Sun mornings for the next 3 weeks", "the next 2 weekends",
+// "weekdays this week": one ordinary WANT per day, so the calendar, the app and the watcher need nothing new.
+// Returns null when the text names no repeating day. `scoped` is false when no span was given (the next 4 weeks then;
+// "stop Saturdays" with no span stops every watched Saturday). Capped at MAX_REPEAT days: each day is another tee-sheet read.
+const MAX_REPEAT = 10;
+const MONTH_RE = '(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)';
+const COUNT = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+function parseRepeat(text) {
+  const s = text.toLowerCase(), t = today(), days = new Set(), what = [];
+  const monthEnd = d => { const x = new Date(d.slice(0, 8) + '01T12:00:00Z'); x.setUTCMonth(x.getUTCMonth() + 1, 0); return x.toISOString().slice(0, 10); };
+  const n = v => COUNT[v] || +v || 0;
+  // the span first: with one, a plain day name repeats too ("Sat and Sun mornings for the next 3 weeks")
+  let from = t, to = addDays(t, 27), scoped = true, count = Infinity, span = 'the next 4 weeks', m;
+  if (/\b(this|the) month\b|\brest of (the |this )?month\b/.test(s)) { to = monthEnd(t); span = 'this month'; }
+  else if (/\bnext month\b/.test(s)) { from = addDays(monthEnd(t), 1); to = monthEnd(from); span = 'next month'; }
+  else if ((m = s.match(new RegExp(`\\b(?:in|during|for|of|throughout|through|thru)\\s+${MONTH_RE}\\b`)))) {
+    const mo = String(MONTHS.indexOf(m[1].slice(0, 3)) + 1).padStart(2, '0'); let y = +t.slice(0, 4);
+    if (`${y}-${mo}` < t.slice(0, 7)) y++;
+    from = `${y}-${mo}-01`; to = monthEnd(from); if (from < t) from = t;
+    span = 'in ' + new Date(from + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' });
+  } else if ((m = s.match(/\b(?:next|coming)\s+(\d|\w+)\s+weeks?\b/)) && n(m[1])) { to = addDays(t, 7 * n(m[1]) - 1); span = `the next ${n(m[1])} weeks`; }
+  else if (/\bthis week\b/.test(s)) { to = addDays(t, (7 - dow(t)) % 7); span = 'this week'; }
+  else if (/\bnext week\b/.test(s)) { from = addDays(t, ((8 - dow(t)) % 7) || 7); to = addDays(from, 6); span = 'next week'; }
+  else if ((m = s.match(/\b(?:next|coming)\s+(\d|\w+)\s+(weekends?|weekdays?|(?:sun|mon|tue|tues|wed|wednes|thu|thur|thurs|fri|sat|satur)(?:day)?s?)\b/)) && n(m[1])) {
+    count = n(m[1]) * (/^weekends?$/.test(m[2]) ? 2 : /^weekdays?$/.test(m[2]) ? 5 : 1); to = addDays(t, 7 * n(m[1]) + 6); span = `the next ${n(m[1])}`;
+  } else scoped = false;
+  const every = scoped || /\b(every|each)\b/.test(s);
+  if (/\bweekends\b/.test(s) || /\b(every|each|all(?: the)?) weekend\b/.test(s) || (scoped && /\bweekend\b/.test(s) && !/\b(this|next) weekend\b/.test(s))) { days.add(6); days.add(0); what.push('weekends'); }
+  if (/\b(every|each) ?day\b|\bdaily\b/.test(s)) { [0, 1, 2, 3, 4, 5, 6].forEach(d => days.add(d)); what.push('every day'); }
+  if (/\bweekdays\b/.test(s) || /\b(every|each) weekday\b/.test(s)) { [1, 2, 3, 4, 5].forEach(d => days.add(d)); what.push('weekdays'); }
+  // "saturdays" (plural), or any day named after every/each or with a span ("every Sat and Sun", "Sundays in July")
+  for (const w of s.matchAll(WEEKDAY)) {
+    const i = DAYS.findIndex(d => d.startsWith(w[1].slice(0, 3)));
+    if (days.has(i) || !(every || /^(sun|mon|tues|wednes|thurs|fri|satur)days$/.test(w[0]))) continue;
+    days.add(i); what.push(DAYS[i][0].toUpperCase() + DAYS[i].slice(1) + 's');
+  }
+  if (!days.size) return null;
+  const all = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) if (days.has(dow(d))) all.push(d);
+  return { dates: all.slice(0, Math.min(count, MAX_REPEAT)), trimmed: Math.max(0, Math.min(all.length, count) - MAX_REPEAT), days, scoped, span, what: what.join(' and ') };
+}
 const ALL_DAY = ['05:00', '21:00'];
 const win = (from, to) => (from === ALL_DAY[0] && to === ALL_DAY[1] ? 'any time (daylight)' : `${fmt(from)}–${fmt(to)}`);
 const hhmm = (h, m) => `${String(Math.max(5, Math.min(21, h))).padStart(2, '0')}:${String(m || 0).padStart(2, '0')}`;
@@ -105,10 +147,10 @@ function parseWindow(text) {
     return [hhmm(Math.floor((mins - 30) / 60), (mins - 30) % 60), hhmm(Math.floor((mins + 30) / 60), (mins + 30) % 60)];   // "around 9" = 8:30–9:30
   }
   if (/\b(early|first thing|dawn|sunrise)\b/.test(t)) return ['05:00', '09:00'];
-  if (/\bmorning\b|\bam\b/.test(t)) return ['07:00', '11:00'];
+  if (/\bmornings?\b|\bam\b/.test(t)) return ['07:00', '11:00'];
   if (/\b(midday|mid-day|lunch)\b/.test(t)) return ['11:00', '14:00'];
-  if (/\bafternoon\b|\bpm\b/.test(t)) return ['12:00', '16:00'];
-  if (/\btwilight\b|\bevening\b|\blate\b/.test(t)) return ['15:00', '19:00'];
+  if (/\bafternoons?\b|\bpm\b/.test(t)) return ['12:00', '16:00'];
+  if (/\btwilight\b|\bevenings?\b|\blate\b/.test(t)) return ['15:00', '19:00'];
   return ALL_DAY;                                                    // no time given → any daylight time
 }
 function parsePlayers(text) {
@@ -125,6 +167,7 @@ const HELP = [
   '• watch Sat 9-10 for 4 at Kennedy   → only Kennedy',
   '• kennedy saturday morning foursome   /   wellshire or city park tomorrow after 2 for 2',
   '• this weekend before 11 for 3   (no course = your usual course list)',
+  '• weekends this month 7-11 for 4   /   every Saturday in January   /   next 3 Sundays after 12   (up to 10 days)',
   '• list   ·   courses   ·   stop Sat   ·   stop Kennedy   ·   stop all   ·   report',
 ].join('\n');
 
@@ -152,7 +195,7 @@ function listText(wants, general) {
   const checked = app.checked && !isNaN(Date.parse(app.checked)) ? app.checked : null;
   const { nowMin } = localNow(TZ);
   const show = wants.length > 4 ? 1 : 3;                         // keep a long list inside one Discord message
-  const lines = wants.map(w => {
+  const lines = links => wants.map(w => {
     let line = '• ' + wantText(w) + (w.courses && w.courses.length ? '' : ' – your usual courses');
     if (allDark(w, TZ)) return line + ` ⚠ outside daylight (${daylight(w.date, TZ).text}), can't match`;
     if (overToday(w, TZ, { today: today(), nowMin })) return line + '\n   ↳ over for today, no longer checked';
@@ -161,9 +204,20 @@ function listText(wants, general) {
     if (!(app.wants || []).some(a => sameWant(a, w))) return line + '\n   ↳ first check within 5 minutes';
     const open = openFor(w, app.found, TZ, { today: today(), nowMin });
     if (!open.length) return line + '\n   ↳ nothing open yet';
-    return line + `\n   ↳ ${open.length} open now: ` + open.slice(0, show).map(f => `${shortCourse(f.course)} [${fmt(`${Math.floor(f.min / 60)}:${String(f.min % 60).padStart(2, '0')}`)}](<${f.link}>)${f.price != null ? ' $' + f.price : ''}`).join(', ') + (open.length > show ? `, +${open.length - show} more` : '');
+    return line + `\n   ↳ ${open.length} open now: ` + open.slice(0, show).map(f => `${shortCourse(f.course)} ${(t => links ? `[${t}](<${f.link}>)` : t)(fmt(`${Math.floor(f.min / 60)}:${String(f.min % 60).padStart(2, '0')}`))}${f.price != null ? ' $' + f.price : ''}`).join(', ') + (open.length > show ? `, +${open.length - show} more` : '');
   });
-  return 'Watching:\n' + lines.join('\n') + (checked ? `\nLast checked ${ago(checked)}${(app.errors || []).length ? ` (couldn't read: ${app.errors.join(', ')})` : ''}.` : '') + `\nYour usual courses: ${general}.`;
+  const tail = (checked ? `\nLast checked ${ago(checked)}${(app.errors || []).length ? ` (couldn't read: ${app.errors.join(', ')})` : ''}.` : '') + `\nYour usual courses: ${general}.`;
+  // a month of weekends with booking links runs past Discord's 2,000 characters: drop the links first, then the last days
+  const linked = 'Watching:\n' + lines(true).join('\n') + tail;
+  return linked.length <= DISCORD_MAX ? linked : fitLines('Watching:\n', lines(false), tail);
+}
+// Discord cuts a message at 2,000 characters: keep whole lines and say how many were left out instead of stopping mid-word
+const DISCORD_MAX = 1990;
+function fitLines(head, lines, tail = '') {
+  const text = k => head + lines.slice(0, k).join('\n') + (k < lines.length ? `\n…and ${lines.length - k} more day${lines.length - k > 1 ? 's' : ''} (the Tee Watch app shows them all)` : '') + tail;
+  let k = lines.length;
+  while (k > 0 && text(k).length > DISCORD_MAX) k--;
+  return text(k);
 }
 const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|') === (b || []).map(x => x.toLowerCase()).sort().join('|');
 
@@ -201,7 +255,10 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
     const text = (slash ? slash[1] : msg.content || '').replace(/^\/?golf\s+/i, '').replace(/^(?:(?:watch|golf|please|pls|ok|okay)[\s,:-]+)+(?=(?:stop|cancel|remove|clear|drop|delete|unwatch|forget|end|kill|quit|nevermind|never mind)\b)/i, '').trim(); if (!text) continue;
     const t = text.toLowerCase();
     console.log('message:', text);
-    const dates = parseDates(text), named = parseCourses(text);
+    const named = parseCourses(text), repeat = parseRepeat(text);
+    let dates = repeat ? [...repeat.dates] : parseDates(text);
+    // "for the next 3 weeks" / "next 2 Saturdays" are a span, not a party of 3 or a 2 o'clock start
+    const plain = text.replace(/\b(?:for\s+)?(?:the\s+)?(?:next|coming)\s+(?:\d|\w+)\s+(?:weeks?|weekends?|weekdays?|\w+days?|sats?|suns?)\b/gi, ' ');
     const isStop = /^(stop|cancel|remove|clear|drop|delete|unwatch|forget|end|kill|quit|nevermind|never mind|no longer|don'?t watch)\b/.test(t) || /\b(stop|cancel|end|quit) (watching|watches|the watch|it|all|everything)\b/.test(t);
     // a message that says stop/cancel anywhere is never turned into a NEW watch
     const mentionsStop = /\b(stop|cancel|unwatch|don'?t watch|no longer)\b/.test(t);
@@ -216,7 +273,9 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
 
     if (isStop) {
       const before = JSON.stringify(cfg.wants);
-      if ((/\ball\b|everything|watch(es|ing)?$|^(stop|cancel|end|quit)$/.test(t)) && !named.length && !dates.length) cfg.wants = [];
+      // "stop Saturdays" / "stop weekends" with no span: every watched day that falls on one
+      if (repeat && !repeat.scoped) dates = [...new Set(cfg.wants.map(w => w.date))].filter(d => repeat.days.has(dow(d)));
+      if ((/\ball\b|everything|watch(es|ing)?$|^(stop|cancel|end|quit)$/.test(t)) && !named.length && !dates.length && !repeat) cfg.wants = [];
       else if (dates.length && named.length) cfg.wants = cfg.wants.flatMap(w => { if (!dates.includes(w.date)) return [w]; if (!w.courses) return [w]; const left = w.courses.filter(c => !named.some(n => n.toLowerCase() === shortName(c).toLowerCase())); return left.length ? [{ ...w, courses: left }] : []; });
       else if (dates.length) cfg.wants = cfg.wants.filter(w => !dates.includes(w.date));
       else if (named.length) {
@@ -224,9 +283,9 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
         cfg.wants = cfg.wants.flatMap(w => { if (!w.courses) return [w]; const left = w.courses.filter(c => !named.some(n => n.toLowerCase() === shortName(c).toLowerCase())); return left.length ? [{ ...w, courses: left }] : []; });
         const n0 = courseList.length; courseList = courseList.filter(c => !named.some(n => shortName(c).toLowerCase() === n.toLowerCase()));
         if (courseList.length !== n0) changed = true;
-      } else { await reply('Stop which? e.g. "stop Sat", "stop Kennedy", "stop Kennedy Sat" or "stop all".'); continue; }
+      } else if (!repeat) { await reply('Stop which? e.g. "stop Sat", "stop Kennedy", "stop Kennedy Sat" or "stop all".'); continue; }
       const did = JSON.stringify(cfg.wants) !== before; changed = changed || did;
-      await reply((did || changed ? 'Done. ' : 'Nothing matched that. ') + (cfg.wants.length ? 'Still watching:\n' + cfg.wants.map(w => '• ' + wantText(w)).join('\n') : 'Not watching any days now.'));
+      await reply((did || changed ? 'Done. ' : 'Nothing matched that. ') + (cfg.wants.length ? fitLines('Still watching:\n', cfg.wants.map(w => '• ' + wantText(w))) : 'Not watching any days now.'));
       continue;
     }
     if (/^(remove|drop)\s+course\b|^(add|use)\s+course\b/.test(t) && named.length && !dates.length) {   // edit the usual list explicitly
@@ -238,10 +297,11 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
     if (mentionsStop) { await reply('To cancel, say "stop all", "stop Sat", "stop Kennedy" or "stop Kennedy Sat". Nothing changed.'); continue; }
     if (!dates.length) {
       const bits = [named.length && 'at ' + named.join(', '), parseWindow(text) !== ALL_DAY && win(...parseWindow(text)), parsePlayers(text) && 'for ' + parsePlayers(text)].filter(Boolean);
+      if (repeat) { await reply(`No ${repeat.what} left ${repeat.span}, so nothing changed.`); continue; }
       await reply(bits.length ? `Which day? I got ${bits.join(' ')} – add a day, e.g. "${text} Saturday".` : `I didn't catch that. ${HELP}`);
       continue;
     }
-    const [from, to] = parseWindow(text);
+    const [from, to] = parseWindow(plain);
     // today's window already over (it's 1 PM and they said "Sat 7-11" on a Saturday): a weekday name means the next one;
     // "today" or a date can't be watched any more, so it isn't added (it could never alert)
     const now = localNow(TZ), notes = [];
@@ -249,7 +309,8 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
       const over = `${win(from, to)} today is already over (it's ${fmt(`${Math.floor(now.nowMin / 60)}:${String(now.nowMin % 60).padStart(2, '0')}`)})`;
       const saidDay = [...t.matchAll(WEEKDAY)].some(m => m[1].slice(0, 3) === DAYS[dow(now.today)].slice(0, 3));
       dates.splice(dates.indexOf(now.today), 1);
-      if (saidDay && !/\b(today|tonight)\b/.test(t)) {
+      if (repeat) notes.push(`${over[0].toUpperCase()}${over.slice(1)}, so today is skipped.`);
+      else if (saidDay && !/\b(today|tonight)\b/.test(t)) {
         const next = addDays(now.today, 7);
         if (!dates.includes(next)) dates.push(next);
         notes.push(`${over[0].toUpperCase()}${over.slice(1)}, so that's next ${nice(next).split(',')[0]}.`);
@@ -259,7 +320,7 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
     }
     for (const date of dates) {
       const prev = cfg.wants.find(w => w.date === date && sameCourses(w.courses, named));
-      const players = parsePlayers(text) || prev?.players || 2;
+      const players = parsePlayers(plain) || prev?.players || 2;
       // same day + same courses = an update (new times/players replace the old ones)
       cfg.wants = cfg.wants.filter(w => !(w.date === date && sameCourses(w.courses, named)));
       cfg.wants.push({ date, from, to, players, courses: named.length ? named : undefined });
@@ -269,11 +330,17 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
     const got = cfg.wants.filter(w => dates.includes(w.date) && sameCourses(w.courses, named));
     const dark = got.filter(w => allDark(w, TZ));   // e.g. "twilight" or "6-8pm" in winter: daylight tee times end ~2:30 PM
     const unknown = named.filter(n => !(fs.existsSync(COURSES) ? JSON.parse(fs.readFileSync(COURSES, 'utf8')) : []).some(c => shortName(c).toLowerCase() === n.toLowerCase()));
-    await reply(`Got it – watching ${got.map(wantText).join(' and ')}${named.length ? '' : ` at your usual courses (${general()})`}.` +
+    // many days with one window ("weekends this month") read as one line: the window once, then the days
+    // (a day that kept its own party size from an earlier watch says so)
+    const same = got.length > 2 && got.every(w => w.from === got[0].from && w.to === got[0].to), one = got.every(w => w.players === got[0].players);
+    const watching = same ? `${got.length} days, ${win(from, to)}${one ? ` for ${got[0].players}` : ''}${named.length ? ' – only ' + named.join(', ') : ''}: ${got.map(w => nice(w.date) + (one ? '' : ` (for ${w.players})`)).join(' · ')}` : got.map(wantText).join(' and ');
+    if (same && dark.length) dark.splice(1);
+    await reply(`Got it – watching ${watching}${named.length ? '' : ` at your usual courses (${general()})`}.` +
+      (repeat && repeat.trimmed ? `\nThat's the first ${MAX_REPEAT} (each day is another tee-sheet read); the other ${repeat.trimmed} come after ${nice(dates.at(-1))}, so send it again closer to then.` : '') +
       dark.map(w => `\n⚠ ${nice(w.date)}: tee times only count from ${daylight(w.date, TZ).text} that day (sunrise to 2 hours before sunset), so ${win(w.from, w.to)} can't match. Send an earlier window to replace it, e.g. "watch ${nice(w.date).split(',')[0]} 10-1 for ${w.players}".`).join('') +
       notes.map(n => '\n' + n).join('') +
       (unknown.length ? `\n⚠ I haven't seen tee times for ${unknown.join(', ')} in my booking sources yet – I'll alert if they show up, but they may not be bookable online here.` : '') +
-      `\nI check every 5 minutes, 5 AM–10 PM, and post here the moment something opens. Say "list" to see everything, "stop ${nice(dates[0]).split(',')[0]}" to cancel.`);
+      `\nI check every 5 minutes, 5 AM–10 PM, and post here the moment something opens. Say "list" to see everything, "stop ${repeat && got.length > 1 ? repeat.what : nice(dates[0]).split(',')[0]}" to cancel.`);
   }
   fs.mkdirSync('state', { recursive: true });
   if (!TEXT) fs.writeFileSync(STATE, JSON.stringify(st));
