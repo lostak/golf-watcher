@@ -17,6 +17,9 @@ const cfg = (() => {
   return c;
 })();
 const STATE = 'state/seen.json';
+const HEALTH = 'state/health.json';                                    // which tee sheets are failing, since when (health.js)
+const health = require('./health');
+const healthPrev = (() => { try { return JSON.parse(fs.readFileSync(HEALTH, 'utf8')); } catch { return {}; } })();
 const DRY = process.argv.includes('--dry');
 const DAILY = process.argv.includes('--daily');     // with --report: only post if today's report hasn't gone out yet
 const REPORT = process.argv.includes('--report') || DAILY;   // daily report mode: no wants needed; posts a summary of open daylight tee times
@@ -42,6 +45,8 @@ const MS_SITES = [ // MemberSports: page + the club/course ids its own booking c
 // Chronogolf (Lightspeed) clubs: South Suburban district, Arvada, Riverdale, Lakewood. Slugs are the club page URLs.
 const CHRONO = cfg.chronogolf || ['south-suburban-golf-club', 'lone-tree-golf-club-hotel', 'littleton-golf-tennis-club', 'family-sports-golf-course',
   'west-woods-golf-club', 'lake-arbor-golf-club', 'lake-arbor-golf-course', 'riverdale-dunes-knolls', 'fox-hollow-golf-club--2', 'the-homestead-golf-club-at-fox-hollow'];
+// "south-suburban-golf-club" → "South Suburban Golf Club": how a club is named in outage notices and "couldn't read"
+const chronoName = slug => slug.replace(/-+\d+$/, '').split('-').filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
 // ForeUP booking pages (none by default: ForeUP needs a booking-class pick before it shows times)
 const FOREUP = cfg.foreup || [];
 const MIN_HOLES = cfg.minHoles || 18;
@@ -200,13 +205,14 @@ async function readGolfNow(browser, dates, playersByDate) {
   const idKey = Object.keys(tpl.body).find(k => /facilityid/i.test(k)) || 'FacilityId';
   const dateKey = Object.keys(tpl.body).find(k => /^date$/i.test(k)) || 'Date';
   const playersKey = Object.keys(tpl.body).find(k => /^players$/i.test(k));
-  let firstDump = true;
+  let firstDump = true, tried = 0, failedReq = 0, lastErr = '';
   for (const date of dates) for (const f of list) {
     const body = { ...tpl.body, [idKey]: f.id, [dateKey]: gnDate(date).replace(/\+/g, ' ') };
     for (const [k, v] of [['pagesize', 200], ['pagenumber', 0], ['teetimecount', 200]]) { const kk = Object.keys(body).find(x => x.toLowerCase() === k); if (kk) body[kk] = v; }
     if (playersKey) body[playersKey] = typeof tpl.body[playersKey] === 'number' ? playersByDate[date] : String(playersByDate[date]);
     if ('TimeMin' in body) body.TimeMin = 10; if ('TimeMax' in body) body.TimeMax = 42;
-    let j; try { j = await replay(p, tpl, body); } catch (e) { dbg(f.name, e.message); continue; }
+    tried++;
+    let j; try { j = await replay(p, tpl, body); } catch (e) { dbg(f.name, e.message); failedReq++; lastErr = e.message; continue; }
     if (DEBUG && firstDump) { dbg('tee-sheet response sample:', JSON.stringify(j).slice(0, 1200)); firstDump = false; }
     const tts = (j.ttResults && j.ttResults.teeTimes) || j.teeTimes || [];
     dbg(`${f.name} ${date}: ${tts.length} tee times`);
@@ -218,7 +224,10 @@ async function readGolfNow(browser, dates, playersByDate) {
       found.push({ date, min, course: f.name, spots: playersByDate[date], price: typeof price === 'number' ? price : undefined, link, key: `${date}|${f.name}|${min}` });
     }
   }
-  await p.close(); return found;
+  await p.close();
+  // every course's tee-sheet request failed (a GolfNow change, a block): that's GolfNow being down, not "nothing open"
+  if (tried && failedReq === tried) throw new Error(`all ${tried} tee-sheet requests failed (${lastErr.slice(0, 60)})`);
+  return found;
 }
 
 // ---------- Chronogolf (Lightspeed) ----------
@@ -327,13 +336,18 @@ async function launch() {
   for (const k of Object.keys(seen)) if (k.slice(0, 10) < today) delete seen[k];
   const browser = await launch();
   let all = [];
-  const errors = [];
-  try { all = all.concat(await readGolfNow(browser, dates, playersByDate)); } catch (e) { errors.push(`GolfNow: ${e.message.slice(0, 100)}`); }
-  for (const s of MS_SITES) { try { all = all.concat(await readMemberSports(browser, s, dates)); } catch (e) { errors.push(`${s.label}: ${e.message.slice(0, 100)}`); } }
-  const chronoOk = [];
-  for (const slug of CHRONO) { try { const r = await readChronogolf(browser, slug, dates); chronoOk.push(slug); all = all.concat(r); } catch (e) { dbg(`Chronogolf ${slug}: ${e.message.slice(0, 100)}`); if (!/slug may be wrong/.test(e.message)) errors.push(`${slug}: ${e.message.slice(0, 80)}`); } }
-  log(`Chronogolf: ${chronoOk.length}/${CHRONO.length} clubs read (${chronoOk.join(', ')})`);
-  for (const s of FOREUP) { try { all = all.concat(await readForeUp(browser, s, dates)); } catch (e) { errors.push(`${s.label}: ${e.message.slice(0, 100)}`); } }
+  // every source either loads (okSources) or fails with a reason (errors, "Name: reason"); health.js turns a failure that
+  // lasts into one Discord notice. A Chronogolf club that shows no tee sheet at all (booking closed, slug wrong) is neither.
+  const errors = [], okSources = [];
+  const read = async (name, fn, quiet) => {
+    try { all = all.concat(await fn()); okSources.push(name); }
+    catch (e) { dbg(`${name}: ${e.message.slice(0, 100)}`); if (!(quiet && quiet.test(e.message))) errors.push(`${name}: ${e.message.slice(0, 100)}`); }
+  };
+  await read('GolfNow', () => readGolfNow(browser, dates, playersByDate));
+  for (const s of MS_SITES) await read(s.label, () => readMemberSports(browser, s, dates));
+  for (const slug of CHRONO) await read(chronoName(slug), () => readChronogolf(browser, slug, dates), /slug may be wrong/);
+  log(`Chronogolf: ${CHRONO.filter(s => okSources.includes(chronoName(s))).length}/${CHRONO.length} clubs read`);
+  for (const s of FOREUP) await read(s.label, () => readForeUp(browser, s, dates));
   await browser.close();
   // one row per real tee time: "Kennedy (Babe Lind / West)" and "Kennedy (West / Babe Lind)" are the same start (keep the most spots),
   // and nothing that has already teed off – today needs at least 20 minutes to get there (Nov 19: alerts listed 10:20 AM at 1:19 PM)
@@ -364,6 +378,8 @@ async function launch() {
     return;
   }
 
+  const failed = Object.fromEntries(errors.map(e => [e.split(':')[0], e.slice(e.indexOf(':') + 1).trim()]));
+  const h = health.track(healthPrev, { ok: okSources, failed });
   // a tee time over a watch's price cap is left out like one outside its window (and isn't remembered as seen, so it
   // still alerts if the cap is raised or the course drops its price)
   const fits = all.map(f => { const ws = fitting(f); return ws.length ? markPrice(f, ws) : null; }).filter(Boolean)
@@ -371,7 +387,7 @@ async function launch() {
   const matches = fits.filter(f => !seen[f.key]);
   const overCap = all.filter(f => !fitting(f).length && windowsFor(f.date).some(w => fitsWindow(f, { ...w, maxPrice: undefined }))).length;
   if (!DRY) saveApp({ checked: new Date().toISOString(), found: fits.slice(0, 120).map(({ date, min, course, spots, price, link, key, noPrice }) => ({ date, min, course, spots, price, link, key, ...(noPrice ? { noPrice } : {}) })),
-    errors: errors.map(e => e.split(':')[0]) });
+    errors: errors.map(e => e.split(':')[0]), read: okSources, down: health.downSince(h.state, Object.keys(failed)) });
   log(`read ${all.length} tee times; ${matches.length} new match(es)${overCap ? `; ${overCap} over a price cap` : ''}; errors: ${errors.join('; ') || 'none'}`);
   for (const m of matches) log(`  ${m.date} ${fmt(m.min)} ${m.course} ${m.spots} spots${m.price != null ? ' $' + m.price : m.noPrice ? ' (price not listed)' : ''}`);
 
@@ -404,7 +420,22 @@ async function launch() {
       if (next !== d) await gcal.patch(golfEv.id, { description: next });
     } catch (e) { log('Calendar housekeeping failed: ' + e.message.slice(0, 120)); }
   }
-  if (errors.length && !DRY && !all.length) await notify('⚠️ Golf watcher could not read any tee sheets: ' + errors.join('; '));
+  // a tee sheet that stays unreadable gets one notice (and one when it's back), not silence and not a warning every run
+  if (!DRY) {
+    const note = health.noticeText({ ...h, reading: okSources.length, tz: TZ });
+    if (note) {
+      log(note);
+      // not sent: say it again next run instead of believing it went out
+      try { await notify(note); }
+      catch (e) {
+        log('Outage notice failed: ' + e.message.slice(0, 120));
+        for (const d of h.down) delete h.state[d.source].told;
+        for (const b of h.back) h.state[b.source] = healthPrev[b.source];   // still announced: the "back" notice goes out next run
+      }
+    }
+    fs.mkdirSync('state', { recursive: true });
+    fs.writeFileSync(HEALTH, JSON.stringify(h.state, null, 1));
+  }
   fs.mkdirSync('state', { recursive: true });
   fs.writeFileSync(STATE, JSON.stringify(seen, null, 1));
   if (all.length) fs.writeFileSync('state/courses.json', JSON.stringify([...new Set(all.map(f => f.course))].sort(), null, 1));   // course names, for the Discord command parser
