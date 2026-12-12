@@ -68,8 +68,10 @@ function alertText(matches, niceDate, fmt) {
     if (g[0].date !== day) { day = g[0].date; msg += `\n*${niceDate(day)}*`; }
     const times = g.sort((a, b) => a.min - b.min).map(m => fmt(m.min));
     const prices = g.map(m => m.price).filter(p => p != null), lo = Math.min(...prices), hi = Math.max(...prices);
+    // a capped watch let these through without a price: say so, so a $90 surprise isn't taken for "under $50"
+    const unpriced = g.filter(m => m.noPrice).length;
     msg += `\n• ${short(g[0].course)}: ${times.slice(0, 6).join(', ')}${times.length > 6 ? ` +${times.length - 6} more` : ''}` +
-      `${prices.length ? ` · $${lo}${hi > lo ? '–' + hi : ''}` : ''} · [book](<${g[0].link}>)`;
+      `${prices.length ? ` · $${lo}${hi > lo ? '–' + hi : ''}` : ''}${unpriced ? (prices.length ? ' · some prices not listed' : ' · price not listed') : ''} · [book](<${g[0].link}>)`;
   }
   if (rows.length > 10) msg += `\n…and ${rows.length - 10} more course-days (see the Golf tab in My Life).`;
   return msg + `\nSay "stop all" or "stop ${niceDate(rows[0][0].date).split(',')[0]}" here to stop these alerts.`;
@@ -91,9 +93,15 @@ function windowsFor(date) {
   const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // A want that names courses ("… at Kennedy") matches ONLY those courses; a want with none uses the general course list.
   return cfg.wants.filter(w => w.date === date).map(w => ({
-    from: Math.max(hm(w.from), rise), to: Math.min(hm(w.to), set - 120), players: w.players,
+    from: Math.max(hm(w.from), rise), to: Math.min(hm(w.to), set - 120), players: w.players, maxPrice: w.maxPrice,
     courses: w.courses && w.courses.length ? courseRe(w.courses) : GLOBAL }));
 }
+// The watch windows a tee time fits: day, daylight-trimmed window, open spots, the watch's courses and its price cap
+// (a time whose tee sheet lists no price fits a capped watch, marked noPrice by markPrice).
+const fitsWindow = (f, w) => f.min >= w.from && f.min <= w.to && f.spots >= w.players && (!w.courses || w.courses.test(f.course)) && config.priceFits(f.price, w.maxPrice);
+const fitting = f => windowsFor(f.date).filter(w => fitsWindow(f, w));
+// noPrice: every watch it fits has a cap and the tee sheet showed no price (an uncapped watch it also fits doesn't care)
+const markPrice = (f, ws) => ws.every(w => config.priceUnknown(f.price, w.maxPrice)) ? { ...f, noPrice: true } : f;
 
 // ---------- MemberSports (Denver Golf, Foothills) ----------
 async function readMemberSports(browser, site, dates) {
@@ -306,7 +314,7 @@ async function launch() {
   const APP = 'state/app.json';
   const appState = (() => { try { return JSON.parse(fs.readFileSync(APP, 'utf8')); } catch { return {}; } })();
   const saveApp = extra => { fs.mkdirSync('state', { recursive: true }); fs.writeFileSync(APP, JSON.stringify({ ...appState, ...extra,
-    wants: wants.map(({ date, from, to, players, courses, source }) => ({ date, from, to, players, courses: courses || undefined, source })),
+    wants: wants.map(({ date, from, to, players, courses, maxPrice, source }) => ({ date, from, to, players, courses: courses || undefined, maxPrice: maxPrice || undefined, source })),
     courseFilter: INCLUDE ? INCLUDE.source : null, center: CENTER, radiusMiles: RADIUS, updated: new Date().toISOString() }, null, 1)); };
   if (DAILY) { try { if (JSON.parse(fs.readFileSync('state/report.json', 'utf8')).date === today) { log('Daily report already posted today.'); return; } } catch {} }
   if (!wants.length && !REPORT) { log('No upcoming wants.'); if (!DRY) saveApp({ found: [] }); return; }
@@ -356,19 +364,16 @@ async function launch() {
     return;
   }
 
-  const matches = [];
-  for (const f of all) {
-    if (seen[f.key]) continue;
-    const ok = windowsFor(f.date).some(w => f.min >= w.from && f.min <= w.to && f.spots >= w.players && (!w.courses || w.courses.test(f.course)));
-    if (ok) matches.push(f);
-  }
-  matches.sort((a, b) => a.date.localeCompare(b.date) || a.min - b.min);
-  const fits = all.filter(f => windowsFor(f.date).some(w => f.min >= w.from && f.min <= w.to && f.spots >= w.players && (!w.courses || w.courses.test(f.course))))
+  // a tee time over a watch's price cap is left out like one outside its window (and isn't remembered as seen, so it
+  // still alerts if the cap is raised or the course drops its price)
+  const fits = all.map(f => { const ws = fitting(f); return ws.length ? markPrice(f, ws) : null; }).filter(Boolean)
     .sort((a, b) => a.date.localeCompare(b.date) || a.min - b.min);
-  if (!DRY) saveApp({ checked: new Date().toISOString(), found: fits.slice(0, 120).map(({ date, min, course, spots, price, link, key }) => ({ date, min, course, spots, price, link, key })),
+  const matches = fits.filter(f => !seen[f.key]);
+  const overCap = all.filter(f => !fitting(f).length && windowsFor(f.date).some(w => fitsWindow(f, { ...w, maxPrice: undefined }))).length;
+  if (!DRY) saveApp({ checked: new Date().toISOString(), found: fits.slice(0, 120).map(({ date, min, course, spots, price, link, key, noPrice }) => ({ date, min, course, spots, price, link, key, ...(noPrice ? { noPrice } : {}) })),
     errors: errors.map(e => e.split(':')[0]) });
-  log(`read ${all.length} tee times; ${matches.length} new match(es); errors: ${errors.join('; ') || 'none'}`);
-  for (const m of matches) log(`  ${m.date} ${fmt(m.min)} ${m.course} ${m.spots} spots${m.price != null ? ' $' + m.price : ''}`);
+  log(`read ${all.length} tee times; ${matches.length} new match(es)${overCap ? `; ${overCap} over a price cap` : ''}; errors: ${errors.join('; ') || 'none'}`);
+  for (const m of matches) log(`  ${m.date} ${fmt(m.min)} ${m.course} ${m.spots} spots${m.price != null ? ' $' + m.price : m.noPrice ? ' (price not listed)' : ''}`);
 
   if (matches.length && !DRY) {
     const top = matches[0];
@@ -377,9 +382,10 @@ async function launch() {
     if (golfEv) {                                                      // alert events + FOUND lines, so the app's Golf tab and the morning brief see them
       try {
         // ONE alert event per batch (was up to 5); the earliest time leads, the rest are listed
-        const m = top, rest = matches.slice(1, 8).map(x => `${niceDate(x.date)} ${fmt(x.min)} – ${x.course} – ${x.spots} spots${x.price != null ? ' – $' + x.price : ''}`);
+        const cost = x => x.price != null ? ' – $' + x.price : x.noPrice ? ' – price not listed' : '';
+        const m = top, rest = matches.slice(1, 8).map(x => `${niceDate(x.date)} ${fmt(x.min)} – ${x.course} – ${x.spots} spots${cost(x)}`);
         await gcal.insert({ summary: `Personal: tee time open – ${m.course} ${niceDate(m.date)} ${fmt(m.min)}${matches.length > 1 ? ` (+${matches.length - 1} more)` : ''}`, when: gcal.nextQuarter(),
-          description: `Book here: ${m.link}\n${m.course}\n${niceDate(m.date)} ${fmt(m.min)} – ${m.spots} open spots${m.price != null ? ' – $' + m.price : ''}${rest.length ? '\nAlso open:\n' + rest.join('\n') : ''}\nTee times go fast – book directly on the course's site, then tap 'I booked it' in the Golf tab of My Life.` });
+          description: `Book here: ${m.link}\n${m.course}\n${niceDate(m.date)} ${fmt(m.min)} – ${m.spots} open spots${cost(m)}${rest.length ? '\nAlso open:\n' + rest.join('\n') : ''}\nTee times go fast – book directly on the course's site, then tap 'I booked it' in the Golf tab of My Life.` });
       } catch (e) { log('Calendar alert events failed: ' + e.message.slice(0, 120)); }
     }
   }
@@ -390,9 +396,10 @@ async function launch() {
       const live = await gcal.get(golfEv.id).catch(() => null);
       const d = (live && typeof live.description === 'string' ? live.description : golfEv.description) || '';
       const foundOld = [...d.matchAll(/^\s*FOUND:.*$/gm)].map(m => m[0].trim()).filter(l => (l.match(/\d{4}-\d{2}-\d{2}/) || [''])[0] >= today);
-      const foundNew = matches.map(m => `FOUND: ${m.date} ${m.course} ${fmt(m.min)} ${m.spots} players${m.price != null ? ' $' + m.price : ''} ${m.link}`);
-      const wantLines = [...d.matchAll(/^\s*WANT:.*$/gm)].map(m => m[0].trim()).filter(l => (l.match(/\d{4}-\d{2}-\d{2}/) || [''])[0] >= today);
-      const keep = d.split('\n').filter(l => !/^\s*(FOUND:|WANT:|LAST CHECKED:|GOLF-WATCH)/.test(l));
+      const foundNew = matches.map(m => `FOUND: ${m.date} ${m.course} ${fmt(m.min)} ${m.spots} players${m.price != null ? ' $' + m.price : m.noPrice ? ' (price not listed)' : ''} ${m.link}`);
+      // WANT lines and their MAX PRICE lines for days still ahead (past ones are dropped together)
+      const wantLines = [...d.matchAll(/^\s*(?:WANT|MAX PRICE):.*$/gim)].map(m => m[0].trim()).filter(l => (l.match(/\d{4}-\d{2}-\d{2}/) || [''])[0] >= today);
+      const keep = d.split('\n').filter(l => !/^\s*(FOUND:|WANT:|MAX PRICE:|LAST CHECKED:|GOLF-WATCH)/i.test(l));
       const next = [...keep, ...wantLines, ...foundOld, ...foundNew, `LAST CHECKED: ${gcal.nowLocal()}`, 'GOLF-WATCH'].join('\n');
       if (next !== d) await gcal.patch(golfEv.id, { description: next });
     } catch (e) { log('Calendar housekeeping failed: ' + e.message.slice(0, 120)); }

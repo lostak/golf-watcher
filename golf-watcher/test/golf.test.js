@@ -236,3 +236,49 @@ test('Discord "list" and "stop" replies stay inside one Discord message', () => 
   assert.ok(stop.length <= 1990, `stop reply is ${stop.length} characters`);
   assert.match(stop, /\n…and \d+ more days \(the Tee Watch app shows them all\)$/);
 });
+
+// ---- price caps: "watch Sat 7-11 for 4 under $50" ----
+test('Discord commands: a price cap is kept with the watch, changed on its own, and cleared with "any price"', () => {
+  const r = command('watch Sat 7-11 for 4 under $50');
+  assert.deepStrictEqual(r.wants.map(w => [w.from, w.to, w.players, w.maxPrice]), [['07:00', '11:00', 4, 50]], 'the $50 is not read as a time or a party');
+  assert.match(r.out, /watching \w{3}, \w{3} \d+ 7:00 AM–11:00 AM for 4 up to \$50 at your usual courses/);
+  assert.match(r.out, /a course whose tee sheet shows no price still comes through, marked "price not listed"/);
+  const sat = r.wants[0].date;
+  assert.deepStrictEqual(command('$45 or less sunday morning for 2 at Kennedy').wants.map(w => [w.from, w.to, w.players, w.courses, w.maxPrice]), [['07:00', '11:00', 2, ['Kennedy'], 45]]);
+  // a cap alone changes only the cap; a new window or party keeps the cap; "any price" clears it
+  assert.deepStrictEqual(command('Sat max $40', r.wants).wants.map(w => [w.date, w.from, w.to, w.players, w.maxPrice]), [[sat, '07:00', '11:00', 4, 40]]);
+  assert.deepStrictEqual(command('watch Sat 8-12 for 3', r.wants).wants.map(w => [w.from, w.to, w.players, w.maxPrice]), [['08:00', '12:00', 3, 50]]);
+  assert.deepStrictEqual(command('Sat any price', r.wants).wants.map(w => [w.from, w.to, w.players, w.maxPrice]), [['07:00', '11:00', 4, undefined]]);
+  // many days at once all get the cap, and the reply says it once
+  const many = command('every Saturday in January 7-11 for 4 under $60');
+  assert.ok(many.wants.length >= 4 && many.wants.every(w => w.maxPrice === 60 && w.from === '07:00' && w.to === '11:00'), 'the month is the span: "January 7" no longer eats the 7 of 7-11');
+  assert.match(many.out, /\d+ days, 7:00 AM–11:00 AM for 4 up to \$60/);
+  assert.match(command('under $50').out, /Which day\? I got up to \$50/);
+});
+
+test('Discord "list": a capped watch shows its cap, leaves out times over it, and marks ones with no price', () => {
+  const want = { date: '2099-06-13', from: '07:00', to: '11:00', players: 2, maxPrice: 50 };
+  const t = (min, course, price) => ({ date: '2099-06-13', min, course, spots: 4, price, link: `https://example.com/${min}` });
+  const app = { checked: new Date().toISOString(), wants: [want], found: [t(430, 'Kennedy (Babe Lind / West)', 45), t(450, 'Wellshire Golf Course', 75), t(480, 'City Park', null)] };
+  const out = command('list', [want], { app }).out;
+  assert.match(out, /• Sat, Jun 13 7:00 AM–11:00 AM for 2 up to \$50 – your usual courses\n   ↳ 2 open now: Kennedy \(Babe Lind \/ West\) \[7:10 AM\]\(<[^>]+>\) \$45, City Park \[8:00 AM\]\(<[^>]+>\) \(price not listed\)\n/);
+  assert.doesNotMatch(out, /Wellshire/, '$75 is over the cap');
+});
+
+test('watch: a tee time over its watch\'s cap is left out; one with no price is kept and marked; the alert says so', () => {
+  const at = src.indexOf('function windowsFor'), end = src.indexOf('// ---------- MemberSports');
+  const cfg = { wants: [{ date: '2099-06-13', from: '07:00', to: '11:00', players: 2, maxPrice: 50 }, { date: '2099-06-14', from: '07:00', to: '11:00', players: 2 }] };
+  const hm = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+  const config = require('../config');
+  const F = new Function('cfg', 'hm', 'sun', 'courseRe', 'GLOBAL', 'config', src.slice(at, end) + '; return { fitting, markPrice };')(cfg, hm, d => config.sun(d, 'America/Denver'), null, null, config);
+  const pick = list => list.map(f => { const ws = F.fitting(f); return ws.length ? F.markPrice(f, ws) : null; }).filter(Boolean);
+  const got = pick([row('Kennedy', 480, 4, 45, '2099-06-13'), row('Wellshire', 490, 4, 75, '2099-06-13'), row('City Park', 500, 4, undefined, '2099-06-13'),
+    row('Wellshire', 490, 4, 75, '2099-06-14'), row('City Park', 500, 4, undefined, '2099-06-14')]);
+  assert.deepStrictEqual(got.map(f => `${f.date} ${f.course} ${f.noPrice ? 'no price' : f.price}`),
+    ['2099-06-13 Kennedy 45', '2099-06-13 City Park no price', '2099-06-14 Wellshire 75', '2099-06-14 City Park undefined'], 'the uncapped Sunday takes any price, unmarked');
+  const t = W.alertText(got, nice, fmt);
+  assert.match(t, /• City Park: 8:20 AM · price not listed · \[book\]/);
+  assert.match(t, /• Kennedy: 8:00 AM · \$45 · \[book\]/);
+  assert.strictEqual((t.match(/price not listed/g) || []).length, 1);
+  assert.match(W.alertText([{ ...row('Kennedy', 480, 4, 45), noPrice: false }, { ...row('Kennedy', 490, 4, undefined), noPrice: true }], nice, fmt), /\$45 · some prices not listed/);
+});

@@ -87,3 +87,44 @@ test('openFor: a found tee time fits a watch only inside its daylight window, wi
   assert.deepStrictEqual(at(openFor(W({ from: '06:00', to: '16:00', players: 2 }), found, 'America/Denver', { today: '2099-12-12', nowMin: 490 })), ['500 Wellshire Golf Course', '520 Kennedy (Creek 9 only)'], 'today, times already gone are left out');
   assert.deepStrictEqual(openFor(W(), undefined, 'America/Denver'), []);
 });
+
+// ---- price caps ("watch Sat 7-11 for 4 under $50") ----
+const { calendarWants, wantLines, parseCap, priceFits, priceUnknown } = require('../config');
+test('price cap: "maxPrice" in wants.json is a dollar amount a player; a bad one says what to write', () => {
+  assert.strictEqual(checkWant(W({ maxPrice: 50 })).want.maxPrice, 50);
+  assert.strictEqual(checkWant(W({ maxPrice: '$45.50' })).want.maxPrice, 45.5);
+  assert.ok(!('maxPrice' in checkWant(W({ maxPrice: null })).want), 'null = any price');
+  assert.ok(!('maxPrice' in checkWant(W({ maxPrice: 0 })).want), '0 = any price');
+  for (const bad of ['cheap', -5, true]) assert.match(checkWant(W({ maxPrice: bad })).problems[0], /"maxPrice" .* should be a dollar amount a player, e.g\. 50/);
+});
+test('price cap: the phrases people type, and the numbers that are not prices', () => {
+  const cases = [['watch Sat 7-11 for 4 under $50', 50], ['max $45 sunday', 45], ['$60 or less', 60], ['$40 max', 40], ['up to 35 bucks', 35],
+    ['no more than $70.50', 70.5], ['for 4 under 50', 50], ['less than $5', 5], ['any price', 0], ['no max', 0]];
+  for (const [text, max] of cases) assert.strictEqual(parseCap(text)?.max, max, text);
+  for (const text of ['watch Sat 7-11 for 4', 'sat after 12 for 2', 'under 10 players', 'kennedy saturday morning foursome', 'watch Nov 14 at 9', 'max 4 players'])
+    assert.strictEqual(parseCap(text), null, text);
+});
+test('price cap: the calendar keeps it on its own MAX PRICE line that an older watcher ignores; WANT-line caps are read too', () => {
+  const text = ['COURSE: Demo Links', 'WANT: 2099-06-13 7:00-11:00 4 players at Demo Links', 'MAX PRICE: 2099-06-13 07:00-11:00 $50',
+    'WANT: 2099-06-14 08:00-10:00 2 players under $45', 'WANT: 2099-06-20 08:00-10:00 2 players', 'MAX PRICE: 2099-06-21 08:00-10:00 $30', 'GOLF-WATCH'].join('\n');
+  const { wants, problems } = calendarWants(text);
+  assert.deepStrictEqual(problems, []);
+  assert.deepStrictEqual(wants.map(w => [w.date, w.players, w.courses, w.maxPrice]),
+    [['2099-06-13', 4, ['Demo Links'], 50], ['2099-06-14', 2, undefined, 45], ['2099-06-20', 2, undefined, undefined]], 'a cap with no watch of its own is ignored');
+  assert.deepStrictEqual(wantLines(wants[0]), ['WANT: 2099-06-13 07:00-11:00 4 players at Demo Links', 'MAX PRICE: 2099-06-13 07:00-11:00 $50']);
+  assert.deepStrictEqual(wantLines({ ...wants[1], maxPrice: 45.5 }), ['WANT: 2099-06-14 08:00-10:00 2 players', 'MAX PRICE: 2099-06-14 08:00-10:00 $45.50']);
+  assert.deepStrictEqual(wantLines(wants[2]), ['WANT: 2099-06-20 08:00-10:00 2 players']);
+  assert.deepStrictEqual(calendarWants(wants.flatMap(wantLines).join('\n')).wants, wants, 'round trip');
+  // the WANT_LINE from before caps (unchanged in config.js): every line written still reads, and the caps aren't WANT lines
+  const OLD = /^\s*WANT:\s*(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})-(\d{1,2}:\d{2})\s+(\d)\s*players?(?:\s+(?:at|only)\s+(.+?))?\s*$/i;
+  for (const l of wants.flatMap(wantLines)) assert.ok(/^MAX PRICE:/.test(l) || OLD.test(l), l);
+});
+test('price cap: over the cap is out, no price listed is in (and marked), no cap takes anything', () => {
+  assert.ok(priceFits(45, 50)); assert.ok(priceFits(50, 50)); assert.ok(!priceFits(50.01, 50));
+  assert.ok(priceFits(undefined, 50) && priceUnknown(undefined, 50) && priceUnknown(null, 50) && priceUnknown(0, 50));
+  assert.ok(priceFits(90, undefined) && !priceUnknown(undefined, undefined));
+  const f = (min, course, price) => ({ date: '2099-06-13', min, course, spots: 4, price, link: 'https://example.com' });
+  const found = [f(480, 'Demo Links', 45), f(490, 'Demo Links', 65), f(500, 'Other Course', undefined)];
+  assert.deepStrictEqual(openFor(W({ date: '2099-06-13', maxPrice: 50 }), found, 'America/Denver').map(x => x.min), [480, 500]);
+  assert.deepStrictEqual(openFor(W({ date: '2099-06-13' }), found, 'America/Denver').map(x => x.min), [480, 490, 500]);
+});

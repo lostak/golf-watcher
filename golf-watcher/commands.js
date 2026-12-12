@@ -7,12 +7,13 @@
 //   kennedy saturday morning foursome / wellshire or city park tomorrow after 2 for 2 / this weekend before 11
 //   no course named                              → that day uses the usual course list (calendar COURSE lines)
 //   weekends this month 7-11 for 4 / every Saturday in January / next 2 Sundays → one watch per day (up to 10)
+//   watch Sat 7-11 for 4 under $50 / max $50 / $50 or less    → only tee times at $50 a player or less ("any price" clears it)
 //   stop Sat / stop Kennedy / stop Kennedy Sat / stop all · list · courses · report · help
 // Exit code 3 means wants.json changed (the workflow then commits and wakes the watcher).
 'use strict';
 const fs = require('fs');
 const gcal = require('./gcal');   // when configured, the "Personal: golf watch" calendar event is the source of truth (shared with the app and Pocket)
-const { calendarWants, daylight, allDark, wantsFile, openFor, localNow, overToday } = require('./config');
+const { calendarWants, daylight, allDark, wantsFile, openFor, localNow, overToday, parseCap, wantLines, fmtMoney, priceUnknown } = require('./config');
 const TZ = 'America/Denver';
 const WANTS = wantsFile(), STATE = 'state/discord.json', COURSES = 'state/courses.json', APP = 'state/app.json';
 // secrets pasted from a clipboard can carry a line break or a second copy – keep the first word only
@@ -167,6 +168,7 @@ const HELP = [
   '• watch Sat 9-10 for 4 at Kennedy   → only Kennedy',
   '• kennedy saturday morning foursome   /   wellshire or city park tomorrow after 2 for 2',
   '• this weekend before 11 for 3   (no course = your usual course list)',
+  '• watch Sat 7-11 for 4 under $50   (or "max $50", "$50 or less"; a player; "Sat any price" clears it)',
   '• weekends this month 7-11 for 4   /   every Saturday in January   /   next 3 Sundays after 12   (up to 10 days)',
   '• list   ·   courses   ·   stop Sat   ·   stop Kennedy   ·   stop all   ·   report',
 ].join('\n');
@@ -181,15 +183,15 @@ async function reply(text) {
   if (hook) await fetch(hook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: text.slice(0, 1990) }) });
 }
 
-const wantText = w => `${nice(w.date)} ${win(w.from, w.to)} for ${w.players}${w.courses && w.courses.length ? ' – only ' + w.courses.join(', ') : ''}`;
-const wantLine = w => `WANT: ${w.date} ${w.from}-${w.to} ${w.players} player${w.players > 1 ? 's' : ''}${w.courses && w.courses.length ? ' at ' + w.courses.join('; ') : ''}`;
+const capText = max => max > 0 ? ` up to ${fmtMoney(max)}` : '';
+const wantText = w => `${nice(w.date)} ${win(w.from, w.to)} for ${w.players}${capText(w.maxPrice)}${w.courses && w.courses.length ? ' – only ' + w.courses.join(', ') : ''}`;
 // "list" also says what's open right now for each watched day, from the last tee-time check (state/app.json, which every
 // golf-watch run commits), so an alert that scrolled by can still be booked. Times link straight to the booking page.
 const shortCourse = c => String(c).replace(/ Golf (Course|Club)( - Colorado)?| \(Colorado\)/g, '');
 const ago = iso => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 24 * 60 ? `${Math.round(m / 60)} h ago` : new Date(iso).toLocaleString('en-US', { timeZone: TZ, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
 const pad = t => String(t).padStart(5, '0');
-const sameWant = (a, b) => a.date === b.date && pad(a.from) === pad(b.from) && pad(a.to) === pad(b.to) && +(a.players || 2) === +(b.players || 2) && sameCourses(a.courses, b.courses);
+const sameWant = (a, b) => a.date === b.date && pad(a.from) === pad(b.from) && pad(a.to) === pad(b.to) && +(a.players || 2) === +(b.players || 2) && sameCourses(a.courses, b.courses) && +(a.maxPrice || 0) === +(b.maxPrice || 0);
 function listText(wants, general) {
   const app = (() => { try { return JSON.parse(fs.readFileSync(APP, 'utf8')); } catch { return {}; } })();
   const checked = app.checked && !isNaN(Date.parse(app.checked)) ? app.checked : null;
@@ -204,7 +206,7 @@ function listText(wants, general) {
     if (!(app.wants || []).some(a => sameWant(a, w))) return line + '\n   ↳ first check within 5 minutes';
     const open = openFor(w, app.found, TZ, { today: today(), nowMin });
     if (!open.length) return line + '\n   ↳ nothing open yet';
-    return line + `\n   ↳ ${open.length} open now: ` + open.slice(0, show).map(f => `${shortCourse(f.course)} ${(t => links ? `[${t}](<${f.link}>)` : t)(fmt(`${Math.floor(f.min / 60)}:${String(f.min % 60).padStart(2, '0')}`))}${f.price != null ? ' $' + f.price : ''}`).join(', ') + (open.length > show ? `, +${open.length - show} more` : '');
+    return line + `\n   ↳ ${open.length} open now: ` + open.slice(0, show).map(f => `${shortCourse(f.course)} ${(t => links ? `[${t}](<${f.link}>)` : t)(fmt(`${Math.floor(f.min / 60)}:${String(f.min % 60).padStart(2, '0')}`))}${f.price != null ? ' $' + f.price : priceUnknown(f.price, w.maxPrice) ? ' (price not listed)' : ''}`).join(', ') + (open.length > show ? `, +${open.length - show} more` : '');
   });
   const tail = (checked ? `\nLast checked ${ago(checked)}${(app.errors || []).length ? ` (couldn't read: ${app.errors.join(', ')})` : ''}.` : '') + `\nYour usual courses: ${general}.`;
   // a month of weekends with booking links runs past Discord's 2,000 characters: drop the links first, then the last days
@@ -232,7 +234,7 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
     const d = golfEv ? golfEv.description || '' : '';
     courseList = [...d.matchAll(/^\s*COURSE:\s*(.+?)\s*$/gm)].map(m => m[1]);
     cfg.wants = calendarWants(d).wants;   // same WANT-line reader as watch.js and gate.js
-    otherLines = d.split('\n').filter(l => !/^\s*(COURSE:|WANT:|GOLF-WATCH)/.test(l) && l.trim());
+    otherLines = d.split('\n').filter(l => !/^\s*(COURSE:|WANT:|MAX PRICE:|GOLF-WATCH)/i.test(l) && l.trim());   // caps are rebuilt with their WANT lines
     if (!otherLines.length) otherLines = ['Tee-time watch for the Life app. The tee-time task checks these courses for the WANT days and adds FOUND lines.'];
   }
   cfg.wants = (cfg.wants || []).filter(w => w.date >= today());
@@ -252,13 +254,19 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
     if (!slash && (msg.author?.bot || msg.webhook_id)) continue;
     // "watch stop all", "golf cancel Sat", "please stop": a leading watch/golf/please is just a lead-in (Nov 19: "watch stop all" wasn't understood
     // and "watch stop thursday" CREATED a Thursday watch)
-    const text = (slash ? slash[1] : msg.content || '').replace(/^\/?golf\s+/i, '').replace(/^(?:(?:watch|golf|please|pls|ok|okay)[\s,:-]+)+(?=(?:stop|cancel|remove|clear|drop|delete|unwatch|forget|end|kill|quit|nevermind|never mind)\b)/i, '').trim(); if (!text) continue;
+    let text = (slash ? slash[1] : msg.content || '').replace(/^\/?golf\s+/i, '').replace(/^(?:(?:watch|golf|please|pls|ok|okay)[\s,:-]+)+(?=(?:stop|cancel|remove|clear|drop|delete|unwatch|forget|end|kill|quit|nevermind|never mind)\b)/i, '').trim(); if (!text) continue;
+    // a price cap ("under $50", "max $50", "$50 or less", "any price") comes out first, so its number is never read as a time,
+    // a party size or a date
+    const cap = parseCap(text);
+    if (cap) text = text.replace(cap.match, ' ').replace(/\s+/g, ' ').trim();
     const t = text.toLowerCase();
-    console.log('message:', text);
+    console.log('message:', text, cap ? `(max price ${cap.max || 'cleared'})` : '');
     const named = parseCourses(text), repeat = parseRepeat(text);
     let dates = repeat ? [...repeat.dates] : parseDates(text);
     // "for the next 3 weeks" / "next 2 Saturdays" are a span, not a party of 3 or a 2 o'clock start
-    const plain = text.replace(/\b(?:for\s+)?(?:the\s+)?(?:next|coming)\s+(?:\d|\w+)\s+(?:weeks?|weekends?|weekdays?|\w+days?|sats?|suns?)\b/gi, ' ');
+    // and "every Saturday in January 7-11": the month is the span, so "January 7" isn't a date that swallows the 7 of 7-11
+    let plain = text.replace(/\b(?:for\s+)?(?:the\s+)?(?:next|coming)\s+(?:\d|\w+)\s+(?:weeks?|weekends?|weekdays?|\w+days?|sats?|suns?)\b/gi, ' ');
+    if (repeat) plain = plain.replace(new RegExp(`\\b(?:in|during|for|of|throughout|through|thru)\\s+${MONTH_RE}\\b`, 'gi'), ' ');
     const isStop = /^(stop|cancel|remove|clear|drop|delete|unwatch|forget|end|kill|quit|nevermind|never mind|no longer|don'?t watch)\b/.test(t) || /\b(stop|cancel|end|quit) (watching|watches|the watch|it|all|everything)\b/.test(t);
     // a message that says stop/cancel anywhere is never turned into a NEW watch
     const mentionsStop = /\b(stop|cancel|unwatch|don'?t watch|no longer)\b/.test(t);
@@ -296,12 +304,14 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
 
     if (mentionsStop) { await reply('To cancel, say "stop all", "stop Sat", "stop Kennedy" or "stop Kennedy Sat". Nothing changed.'); continue; }
     if (!dates.length) {
-      const bits = [named.length && 'at ' + named.join(', '), parseWindow(text) !== ALL_DAY && win(...parseWindow(text)), parsePlayers(text) && 'for ' + parsePlayers(text)].filter(Boolean);
+      const bits = [named.length && 'at ' + named.join(', '), parseWindow(text) !== ALL_DAY && win(...parseWindow(text)), parsePlayers(text) && 'for ' + parsePlayers(text), cap && cap.max && 'up to ' + fmtMoney(cap.max)].filter(Boolean);
       if (repeat) { await reply(`No ${repeat.what} left ${repeat.span}, so nothing changed.`); continue; }
       await reply(bits.length ? `Which day? I got ${bits.join(' ')} – add a day, e.g. "${text} Saturday".` : `I didn't catch that. ${HELP}`);
       continue;
     }
-    const [from, to] = parseWindow(plain);
+    let [from, to] = parseWindow(plain);
+    // "Sat under $40" with no time, for a day already watched: just the cap changes, the window stays
+    const capOnly = cap && from === ALL_DAY[0] && to === ALL_DAY[1] && !parsePlayers(plain);
     // today's window already over (it's 1 PM and they said "Sat 7-11" on a Saturday): a weekday name means the next one;
     // "today" or a date can't be watched any more, so it isn't added (it could never alert)
     const now = localNow(TZ), notes = [];
@@ -321,9 +331,12 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
     for (const date of dates) {
       const prev = cfg.wants.find(w => w.date === date && sameCourses(w.courses, named));
       const players = parsePlayers(plain) || prev?.players || 2;
+      // a cap given now wins ("any price" clears it); none given keeps the day's earlier cap
+      const maxPrice = cap ? cap.max || undefined : prev?.maxPrice;
+      const [f, t2] = capOnly && prev ? [prev.from, prev.to] : [from, to];
       // same day + same courses = an update (new times/players replace the old ones)
       cfg.wants = cfg.wants.filter(w => !(w.date === date && sameCourses(w.courses, named)));
-      cfg.wants.push({ date, from, to, players, courses: named.length ? named : undefined });
+      cfg.wants.push({ date, from: f, to: t2, players, courses: named.length ? named : undefined, ...(maxPrice ? { maxPrice } : {}) });
     }
     cfg.wants.sort((a, b) => a.date.localeCompare(b.date) || a.from.localeCompare(b.from));
     changed = true;
@@ -332,20 +345,21 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
     const unknown = named.filter(n => !(fs.existsSync(COURSES) ? JSON.parse(fs.readFileSync(COURSES, 'utf8')) : []).some(c => shortName(c).toLowerCase() === n.toLowerCase()));
     // many days with one window ("weekends this month") read as one line: the window once, then the days
     // (a day that kept its own party size from an earlier watch says so)
-    const same = got.length > 2 && got.every(w => w.from === got[0].from && w.to === got[0].to), one = got.every(w => w.players === got[0].players);
-    const watching = same ? `${got.length} days, ${win(from, to)}${one ? ` for ${got[0].players}` : ''}${named.length ? ' – only ' + named.join(', ') : ''}: ${got.map(w => nice(w.date) + (one ? '' : ` (for ${w.players})`)).join(' · ')}` : got.map(wantText).join(' and ');
+    const same = got.length > 2 && got.every(w => w.from === got[0].from && w.to === got[0].to && w.maxPrice === got[0].maxPrice), one = got.every(w => w.players === got[0].players);
+    const watching = same ? `${got.length} days, ${win(got[0].from, got[0].to)}${one ? ` for ${got[0].players}` : ''}${capText(got[0].maxPrice)}${named.length ? ' – only ' + named.join(', ') : ''}: ${got.map(w => nice(w.date) + (one ? '' : ` (for ${w.players})`)).join(' · ')}` : got.map(wantText).join(' and ');
     if (same && dark.length) dark.splice(1);
     await reply(`Got it – watching ${watching}${named.length ? '' : ` at your usual courses (${general()})`}.` +
       (repeat && repeat.trimmed ? `\nThat's the first ${MAX_REPEAT} (each day is another tee-sheet read); the other ${repeat.trimmed} come after ${nice(dates.at(-1))}, so send it again closer to then.` : '') +
       dark.map(w => `\n⚠ ${nice(w.date)}: tee times only count from ${daylight(w.date, TZ).text} that day (sunrise to 2 hours before sunset), so ${win(w.from, w.to)} can't match. Send an earlier window to replace it, e.g. "watch ${nice(w.date).split(',')[0]} 10-1 for ${w.players}".`).join('') +
       notes.map(n => '\n' + n).join('') +
+      (got.some(w => w.maxPrice) ? `\nOnly tee times at that price a player or less are sent; a course whose tee sheet shows no price still comes through, marked "price not listed".` : '') +
       (unknown.length ? `\n⚠ I haven't seen tee times for ${unknown.join(', ')} in my booking sources yet – I'll alert if they show up, but they may not be bookable online here.` : '') +
       `\nI check every 5 minutes, 5 AM–10 PM, and post here the moment something opens. Say "list" to see everything, "stop ${repeat && got.length > 1 ? repeat.what : nice(dates[0]).split(',')[0]}" to cancel.`);
   }
   fs.mkdirSync('state', { recursive: true });
   if (!TEXT) fs.writeFileSync(STATE, JSON.stringify(st));
   if (changed && gcal.ready) {
-    const body = [...otherLines, ...courseList.map(c => 'COURSE: ' + c), ...cfg.wants.map(wantLine), 'GOLF-WATCH'].join('\n');
+    const body = [...otherLines, ...courseList.map(c => 'COURSE: ' + c), ...cfg.wants.flatMap(wantLines), 'GOLF-WATCH'].join('\n');
     if (golfEv) await gcal.patch(golfEv.id, { description: body }); else await gcal.insert({ summary: 'Personal: golf watch', description: body, when: new Date(), popup: null });
     console.log('calendar golf watch updated'); process.exit(3);
   }
