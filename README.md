@@ -53,7 +53,7 @@ only Sunday. (`GOLF_NOW=2099-06-13T19:05:00Z` pins the clock for the scripts; th
 
 ## Discord commands and daily report
 Post in the Discord golf channel (`tick.yml` reads it every ~5 minutes):
-`watch Sat 7-11 for 4` · `watch Sat 7-11 for 4 under $50` · `watch Sat and Sun morning for 2 at Murphy Creek, Meadow Hills` · `tee time Nov 14 7:30-10 for 3 at Wellshire` · `weekends this month 7-11 for 4` · `stop Sat` · `stop all` · `list`.
+`watch Sat 7-11 for 4` · `watch Sat 7-11 for 4 under $50` · `watch Sat and Sun morning for 2 at Murphy Creek, Meadow Hills` · `tee time Nov 14 7:30-10 for 3 at Wellshire` · `weekends this month 7-11 for 4` · `stop Sat` · `stop all` · `list` · `sources`.
 The bot replies in the channel and the watcher starts checking within a few minutes.
 `list` also shows what the last check found open for each watched day (up to 3 times, each linked to its booking page) and
 when that check ran, so an alert you missed can still be booked:
@@ -94,6 +94,19 @@ so the calendar, My Life and the Tee Watch app show them like any other):
 Up to 10 days per command (each day is another tee-sheet read every 5 minutes); the bot says when it stopped short.
 If today's window is already over, today is skipped. `stop Saturdays` / `stop weekends` stops every watched day that falls
 on one; `stop weekends in January` only those.
+
+**When a tee sheet stops loading.** GolfNow, a MemberSports site (Denver Golf, Foothills, …), a Chronogolf club or a ForeUP page
+can break (a site change, a block, a timeout). Before, that looked exactly like "no tee times". Now the watcher tracks each one in
+`state/health.json`: a tee sheet that fails 3 checks in a row for 15+ minutes gets **one** Discord message (which one, since when,
+why, how many others still load), and one more when it's readable again. A single slow page stays quiet, and a long outage
+isn't repeated every 5 minutes. `list` adds `(couldn't read: GolfNow since 8:05 AM; "sources" for details)`, and `sources`
+(also `tee sheets`, `health`, `is GolfNow down?`) replies with every tee sheet from the last check:
+```
+Tee sheets at the last check (2 min ago): 13 of 14 reading.
+⚠️ GolfNow – down since 8:05 AM, 23 checks in a row
+   ↳ all 24 tee-sheet requests failed (403)
+✅ Reading: Denver Golf, Foothills, South Suburban Golf Club, …
+```
 
 With nothing being watched, a daily report (7:15 AM) lists the earliest daylight tee time per course for today, tomorrow and the weekend.
 Secrets for this: `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID` (the golf channel), `DISCORD_WEBHOOK_URL`.

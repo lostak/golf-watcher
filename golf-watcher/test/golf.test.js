@@ -121,7 +121,7 @@ test('Discord "list": what is open right now for each watched day, from the last
   assert.match(out, /• Sun, Jun 14 9:00 AM–12:00 PM for 4 – only Kennedy\n   ↳ nothing open yet/);
   assert.match(out, /• Mon, Jun 15 8:00 AM–10:00 AM for 2 – your usual courses\n   ↳ first check within 5 minutes/);
   assert.match(out, /• Sat, Dec 12 6:00 PM–8:00 PM for 2 – your usual courses ⚠ outside daylight/);
-  assert.match(out, /Last checked 4 min ago \(couldn't read: Saddle Rock\)\./);
+  assert.match(out, /Last checked 4 min ago \(couldn't read: Saddle Rock; "sources" for details\)\./);
   assert.strictEqual((out.match(/↳/g) || []).length, 3, 'the after-dark watch gets its warning, not an open-times line');
 
   const many = command('list', [...wants.slice(0, 2), added, want('2099-06-16', '07:00', '11:00', 2), want('2099-06-17', '07:00', '11:00', 2)], { app }).out;

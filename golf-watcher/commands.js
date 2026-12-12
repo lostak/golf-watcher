@@ -8,14 +8,15 @@
 //   no course named                              → that day uses the usual course list (calendar COURSE lines)
 //   weekends this month 7-11 for 4 / every Saturday in January / next 2 Sundays → one watch per day (up to 10)
 //   watch Sat 7-11 for 4 under $50 / max $50 / $50 or less    → only tee times at $50 a player or less ("any price" clears it)
-//   stop Sat / stop Kennedy / stop Kennedy Sat / stop all · list · courses · report · help
+//   stop Sat / stop Kennedy / stop Kennedy Sat / stop all · list · courses · sources (which tee sheets load) · report · help
 // Exit code 3 means wants.json changed (the workflow then commits and wakes the watcher).
 'use strict';
 const fs = require('fs');
 const gcal = require('./gcal');   // when configured, the "Personal: golf watch" calendar event is the source of truth (shared with the app and Pocket)
+const { clock, statusText } = require('./health');   // which tee sheets are failing, since when (state/health.json, written by watch.js)
 const { calendarWants, daylight, allDark, wantsFile, openFor, localNow, overToday, parseCap, wantLines, fmtMoney, priceUnknown } = require('./config');
 const TZ = 'America/Denver';
-const WANTS = wantsFile(), STATE = 'state/discord.json', COURSES = 'state/courses.json', APP = 'state/app.json';
+const WANTS = wantsFile(), STATE = 'state/discord.json', COURSES = 'state/courses.json', APP = 'state/app.json', HEALTH = 'state/health.json';
 // secrets pasted from a clipboard can carry a line break or a second copy – keep the first word only
 const one = v => String(v || '').split(/\s+/).filter(Boolean)[0] || '';
 const token = one(process.env.DISCORD_BOT_TOKEN), channel = one(process.env.DISCORD_CHANNEL_ID), hook = one(process.env.DISCORD_WEBHOOK_URL);
@@ -170,7 +171,7 @@ const HELP = [
   '• this weekend before 11 for 3   (no course = your usual course list)',
   '• watch Sat 7-11 for 4 under $50   (or "max $50", "$50 or less"; a player; "Sat any price" clears it)',
   '• weekends this month 7-11 for 4   /   every Saturday in January   /   next 3 Sundays after 12   (up to 10 days)',
-  '• list   ·   courses   ·   stop Sat   ·   stop Kennedy   ·   stop all   ·   report',
+  '• list   ·   courses   ·   sources (which tee sheets are loading)   ·   stop Sat   ·   stop Kennedy   ·   stop all   ·   report',
 ].join('\n');
 
 async function discord(path, opts = {}) {
@@ -208,7 +209,11 @@ function listText(wants, general) {
     if (!open.length) return line + '\n   ↳ nothing open yet';
     return line + `\n   ↳ ${open.length} open now: ` + open.slice(0, show).map(f => `${shortCourse(f.course)} ${(t => links ? `[${t}](<${f.link}>)` : t)(fmt(`${Math.floor(f.min / 60)}:${String(f.min % 60).padStart(2, '0')}`))}${f.price != null ? ' $' + f.price : priceUnknown(f.price, w.maxPrice) ? ' (price not listed)' : ''}`).join(', ') + (open.length > show ? `, +${open.length - show} more` : '');
   });
-  const tail = (checked ? `\nLast checked ${ago(checked)}${(app.errors || []).length ? ` (couldn't read: ${app.errors.join(', ')})` : ''}.` : '') + `\nYour usual courses: ${general}.`;
+  // a tee sheet that keeps failing says since when (state/app.json "down", from health.js), so "couldn't read GolfNow"
+  // after one slow page reads differently from GolfNow being out all morning
+  const down = app.down || {};
+  const unread = (app.errors || []).map(n => down[n] && !isNaN(Date.parse(down[n])) && Date.parse(checked) - Date.parse(down[n]) >= 10 * 60000 ? `${n} since ${clock(down[n], TZ, new Date(process.env.GOLF_NOW || Date.now()))}` : n);
+  const tail = (checked ? `\nLast checked ${ago(checked)}${unread.length ? ` (couldn't read: ${unread.join(', ')}; "sources" for details)` : ''}.` : '') + `\nYour usual courses: ${general}.`;
   // a month of weekends with booking links runs past Discord's 2,000 characters: drop the links first, then the last days
   const linked = 'Watching:\n' + lines(true).join('\n') + tail;
   return linked.length <= DISCORD_MAX ? linked : fitLines('Watching:\n', lines(false), tail);
@@ -274,6 +279,12 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
     if (/^(help|\?|commands|how)\b/.test(t)) { await reply(HELP); continue; }
     if (/^(list|status|show|what('?s| am i| are you)? ?(being )?watch|watching\??$)/.test(t) || /\bwhat.*\bwatch/.test(t)) {
       await reply(cfg.wants.length ? listText(cfg.wants, general()) : 'Not watching any days. Try "watch Sat 9-10 for 4 at Kennedy".');
+      continue;
+    }
+    // "sources" / "tee sheets" / "health": which tee sheets the last check read, and which are failing since when
+    if (/^(sources?|tee ?sheets?|providers?|health|sites?)\b|^(is|are) .*\b(down|working|broken)\b/.test(t) && !dates.length) {
+      const read = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return {}; } };
+      await reply(statusText({ app: read(APP), health: read(HEALTH), tz: TZ, now: new Date(process.env.GOLF_NOW || Date.now()) }));
       continue;
     }
     if (/^courses?\b/.test(t) && !dates.length) { await reply(`Your usual courses (for days that don't name one): ${general()}.\nCourses I can read tee times for: ${courseNames().join(', ')}.`); continue; }
