@@ -295,7 +295,7 @@ async function launch() {
       } else log('Calendar: no "Personal: golf watch" event yet.');
     } catch (e) { log('Calendar read failed (' + e.message.slice(0, 120) + '); using wants.json'); }
   }
-  const up = config.upcoming({ fileWants: cfg.wants, calendarText, tz: TZ, today });
+  const up = config.upcoming({ fileWants: cfg.wants, calendarText, tz: TZ, today, nowMin: nowMinDenver() });
   for (const p of up.problems) log('Skipping ' + p);
   cfg.wants = up.wants;
   const wants = up.wants;

@@ -43,6 +43,13 @@ so a calendar holding only broken watches no longer starts a browser every 5 min
 `WANT: 2026-12-12 07:00-11:00 4 players` (add ` at Kennedy; Wellshire` for only those courses). If you ask the Discord bot for an
 after-dark window it says so right away with that day's daylight hours, and `list` marks it.
 
+**A watch for today stops once its window is over.** Alerts only go out for tee times at least 20 minutes away, so a
+`07:00`–`11:00` watch for today is done at 10:41 AM. From then on the gate doesn't count it (no browser run every 5 minutes
+for the rest of the day), and `list` shows `↳ over for today, no longer checked`. A Discord command for a window that's
+already over is handled when it comes in. `watch Sat 7-11 for 4` sent on a Saturday afternoon means *next* Saturday, and the
+bot says so. `watch today 7-11` at 1 PM adds nothing and says why. `this weekend morning` on a Saturday afternoon watches
+only Sunday. (`GOLF_NOW=2099-06-13T19:05:00Z` pins the clock for the scripts; the tests use it.)
+
 ## Discord commands and daily report
 Post in the Discord golf channel (`tick.yml` reads it every ~5 minutes):
 `watch Sat 7-11 for 4` · `watch Sat and Sun morning for 2 at Murphy Creek, Meadow Hills` · `tee time Nov 14 7:30-10 for 3 at Wellshire` · `stop Sat` · `stop all` · `list`.

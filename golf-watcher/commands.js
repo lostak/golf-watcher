@@ -11,7 +11,7 @@
 'use strict';
 const fs = require('fs');
 const gcal = require('./gcal');   // when configured, the "Personal: golf watch" calendar event is the source of truth (shared with the app and Pocket)
-const { calendarWants, daylight, allDark, wantsFile, openFor } = require('./config');
+const { calendarWants, daylight, allDark, wantsFile, openFor, localNow, overToday } = require('./config');
 const TZ = 'America/Denver';
 const WANTS = wantsFile(), STATE = 'state/discord.json', COURSES = 'state/courses.json', APP = 'state/app.json';
 // secrets pasted from a clipboard can carry a line break or a second copy – keep the first word only
@@ -20,11 +20,12 @@ const token = one(process.env.DISCORD_BOT_TOKEN), channel = one(process.env.DISC
 const TEXT = (() => { const i = process.argv.indexOf('--text'); return i > -1 ? process.argv[i + 1] : null; })();   // one command passed in (from Pocket via Claude) instead of reading Discord
 if (!TEXT && (!token || !channel)) { console.log('DISCORD_BOT_TOKEN / DISCORD_CHANNEL_ID not set – skipping.'); process.exit(0); }
 
-const today = () => new Date().toLocaleDateString('en-CA', { timeZone: TZ });
+const today = () => localNow(TZ).today;
 const addDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const dow = d => new Date(d + 'T12:00:00Z').getUTCDay();
 const nice = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 const fmt = hm => { const [h, m] = hm.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+const WEEKDAY = /\b(sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?)s?\b/g;   // a day named in a command
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
@@ -149,11 +150,12 @@ const sameWant = (a, b) => a.date === b.date && pad(a.from) === pad(b.from) && p
 function listText(wants, general) {
   const app = (() => { try { return JSON.parse(fs.readFileSync(APP, 'utf8')); } catch { return {}; } })();
   const checked = app.checked && !isNaN(Date.parse(app.checked)) ? app.checked : null;
-  const nowMin = (() => { const [h, m] = new Date().toLocaleTimeString('en-GB', { timeZone: TZ, hour12: false }).split(':').map(Number); return (h % 24) * 60 + m; })();
+  const { nowMin } = localNow(TZ);
   const show = wants.length > 4 ? 1 : 3;                         // keep a long list inside one Discord message
   const lines = wants.map(w => {
     let line = '• ' + wantText(w) + (w.courses && w.courses.length ? '' : ' – your usual courses');
     if (allDark(w, TZ)) return line + ` ⚠ outside daylight (${daylight(w.date, TZ).text}), can't match`;
+    if (overToday(w, TZ, { today: today(), nowMin })) return line + '\n   ↳ over for today, no longer checked';
     if (!checked) return line;
     // a watch added since the last check hasn't been looked at yet: don't call it "nothing open"
     if (!(app.wants || []).some(a => sameWant(a, w))) return line + '\n   ↳ first check within 5 minutes';
@@ -240,6 +242,21 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
       continue;
     }
     const [from, to] = parseWindow(text);
+    // today's window already over (it's 1 PM and they said "Sat 7-11" on a Saturday): a weekday name means the next one;
+    // "today" or a date can't be watched any more, so it isn't added (it could never alert)
+    const now = localNow(TZ), notes = [];
+    if (dates.includes(now.today) && overToday({ date: now.today, from, to }, TZ, now)) {
+      const over = `${win(from, to)} today is already over (it's ${fmt(`${Math.floor(now.nowMin / 60)}:${String(now.nowMin % 60).padStart(2, '0')}`)})`;
+      const saidDay = [...t.matchAll(WEEKDAY)].some(m => m[1].slice(0, 3) === DAYS[dow(now.today)].slice(0, 3));
+      dates.splice(dates.indexOf(now.today), 1);
+      if (saidDay && !/\b(today|tonight)\b/.test(t)) {
+        const next = addDays(now.today, 7);
+        if (!dates.includes(next)) dates.push(next);
+        notes.push(`${over[0].toUpperCase()}${over.slice(1)}, so that's next ${nice(next).split(',')[0]}.`);
+      } else notes.push(`⚠ ${over}, so I didn't add it.`);
+      dates.sort();
+      if (!dates.length) { await reply(`${over}, so nothing changed. Name another day, e.g. "watch tomorrow ${win(from, to)}".`); continue; }
+    }
     for (const date of dates) {
       const prev = cfg.wants.find(w => w.date === date && sameCourses(w.courses, named));
       const players = parsePlayers(text) || prev?.players || 2;
@@ -254,6 +271,7 @@ const sameCourses = (a, b) => (a || []).map(x => x.toLowerCase()).sort().join('|
     const unknown = named.filter(n => !(fs.existsSync(COURSES) ? JSON.parse(fs.readFileSync(COURSES, 'utf8')) : []).some(c => shortName(c).toLowerCase() === n.toLowerCase()));
     await reply(`Got it – watching ${got.map(wantText).join(' and ')}${named.length ? '' : ` at your usual courses (${general()})`}.` +
       dark.map(w => `\n⚠ ${nice(w.date)}: tee times only count from ${daylight(w.date, TZ).text} that day (sunrise to 2 hours before sunset), so ${win(w.from, w.to)} can't match. Send an earlier window to replace it, e.g. "watch ${nice(w.date).split(',')[0]} 10-1 for ${w.players}".`).join('') +
+      notes.map(n => '\n' + n).join('') +
       (unknown.length ? `\n⚠ I haven't seen tee times for ${unknown.join(', ')} in my booking sources yet – I'll alert if they show up, but they may not be bookable online here.` : '') +
       `\nI check every 5 minutes, 5 AM–10 PM, and post here the moment something opens. Say "list" to see everything, "stop ${nice(dates[0]).split(',')[0]}" to cancel.`);
   }

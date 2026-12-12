@@ -131,3 +131,31 @@ test('Discord "list": what is open right now for each watched day, from the last
   assert.doesNotMatch(never, /↳|Last checked/);
   assert.match(never, /• Sat, Jun 13 7:00 AM–11:00 AM for 2 – your usual courses\nYour usual courses:/);
 });
+
+// "watch Sat 7-11" sent on a Saturday afternoon used to make a watch for that same morning: it could never alert, and the
+// gate kept starting a browser every 5 minutes until midnight. GOLF_NOW pins the clock: Sat, Jun 13 2099, 1:05 PM Denver.
+test('Discord commands: a window already over today rolls to next week, or is not added', () => {
+  const at = { env: { GOLF_NOW: '2099-06-13T19:05:00Z' } };
+  const sat = command('watch Sat 7-11 for 4', [], at);
+  assert.deepStrictEqual(sat.wants, [{ date: '2099-06-20', from: '07:00', to: '11:00', players: 4 }]);
+  assert.match(sat.out, /Got it – watching Sat, Jun 20 7:00 AM–11:00 AM for 4 .*\n7:00 AM–11:00 AM today is already over \(it's 1:05 PM\), so that's next Sat\./);
+  assert.match(sat.out, /"stop Sat" to cancel/);
+
+  const today = command('watch today 7-11 for 4', [{ date: '2099-06-14', from: '09:00', to: '10:00', players: 2 }], at);
+  assert.deepStrictEqual(today.wants, [{ date: '2099-06-14', from: '09:00', to: '10:00', players: 2 }], 'nothing changed');
+  assert.match(today.out, /reply: 7:00 AM–11:00 AM today is already over \(it's 1:05 PM\), so nothing changed\. Name another day/);
+  assert.doesNotMatch(today.out, /Got it/);
+
+  const weekend = command('this weekend morning for 2', [], at);
+  assert.deepStrictEqual(weekend.wants.map(w => w.date), ['2099-06-14'], 'Saturday is over, Sunday is kept');
+  assert.match(weekend.out, /⚠ 7:00 AM–11:00 AM today is already over \(it's 1:05 PM\), so I didn't add it\./);
+
+  const later = command('watch Sat 3-5pm for 4 at Kennedy', [], at);   // still ahead today: kept, no note
+  assert.deepStrictEqual(later.wants.map(w => w.date), ['2099-06-13']);
+  assert.doesNotMatch(later.out, /already over/);
+  const close = command('watch today 11-1:20 for 2', [], { env: { GOLF_NOW: '2099-06-13T19:01:00Z' } });   // 1:20 PM is 19 min out at 1:01 PM
+  assert.match(close.out, /already over \(it's 1:01 PM\)/, 'alerts need a tee time at least 20 minutes out');
+
+  const list = command('list', [{ date: '2099-06-13', from: '07:00', to: '11:00', players: 4 }, { date: '2099-06-14', from: '07:00', to: '11:00', players: 2 }], at).out;
+  assert.match(list, /• Sat, Jun 13 7:00 AM–11:00 AM for 4 – your usual courses\n   ↳ over for today, no longer checked\n• Sun, Jun 14/);
+});
