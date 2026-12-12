@@ -3,7 +3,7 @@
 // nothing. These cases use synthetic wants only. Dates are far in the future so "past days are ignored" never bites.
 const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), cp = require('child_process');
 const dir = path.join(__dirname, '..');
-const { calendarWants, upcoming, checkWants, sun } = require('../config');
+const { calendarWants, upcoming, checkWants, sun, overToday, localNow } = require('../config');
 const TZ = 'America/Denver', today = '2099-06-01';
 const W = (o = {}) => ({ date: '2099-06-13', from: '07:00', to: '11:00', players: 4, ...o });
 
@@ -94,4 +94,46 @@ test('node gate.js: a wants.json the watcher would refuse exits 1 with the same 
   const badExclude = gate({ exclude: 'Par 3|(9 hole', wants: [W()] });
   assert.strictEqual(badExclude.status, 1);
   assert.match(badExclude.stderr, /wants.json needs a fix:\n  • "exclude" isn't a valid pattern/);
+});
+
+// Today's watch whose window is over can't alert (tee times need 20 minutes' lead), so it stops counting as a day to watch.
+test('upcoming(): today\'s window, once over, is left out with the time; other days and earlier calls are unchanged', () => {
+  const d = '2099-06-13', ws = [W({ date: d }), W({ date: d, from: '13:00', to: '15:00', players: 2 }), W({ date: '2099-06-14' })];
+  const at = nowMin => upcoming({ fileWants: ws, calendarText: `WANT: ${d} 06:00-09:00 2 players`, tz: TZ, today: d, nowMin });
+  assert.deepStrictEqual(at(10 * 60 + 39).days, [d, '2099-06-14'], '10:39: 11:00 is still 21 minutes out');
+  const r = at(10 * 60 + 41);
+  assert.deepStrictEqual(r.wants.map(w => `${w.date} ${w.from}`), ['2099-06-13 13:00', '2099-06-14 07:00']);
+  assert.deepStrictEqual(r.problems, [
+    "calendar WANT (2099-06-13 06:00-09:00): over for today – it's 10:41 AM and alerts need a tee time at least 20 minutes out",
+    "wants (2099-06-13 07:00-11:00): over for today – it's 10:41 AM and alerts need a tee time at least 20 minutes out",
+  ]);
+  assert.deepStrictEqual(at(15 * 60).days, ['2099-06-14'], 'at 3 PM nothing is left today');
+  assert.deepStrictEqual(upcoming({ fileWants: ws, calendarText: null, tz: TZ, today: d }).days, [d, '2099-06-14'], 'no nowMin: as before');
+  // the window is trimmed to daylight first: in December the last tee time is ~2:30 PM even for a 13:00-17:00 watch
+  assert.strictEqual(overToday({ date: '2099-12-12', from: '13:00', to: '17:00' }, TZ, { today: '2099-12-12', nowMin: 14 * 60 + 20 }), true);
+  assert.strictEqual(overToday({ date: '2099-12-13', from: '13:00', to: '17:00' }, TZ, { today: '2099-12-12', nowMin: 23 * 60 }), false, 'only today');
+});
+
+test('localNow(): Denver date and minute, GOLF_NOW pins it for tests', () => {
+  const was = process.env.GOLF_NOW;
+  try {
+    process.env.GOLF_NOW = '2099-06-14T05:30:00Z';   // 11:30 PM the evening before in Denver (MDT)
+    assert.deepStrictEqual(localNow(TZ), { today: '2099-06-13', nowMin: 23 * 60 + 30 });
+    process.env.GOLF_NOW = '2099-12-12T07:05:00Z';   // 12:05 AM MST
+    assert.deepStrictEqual(localNow(TZ), { today: '2099-12-12', nowMin: 5 });
+  } finally { if (was == null) delete process.env.GOLF_NOW; else process.env.GOLF_NOW = was; }
+});
+
+test('node gate.js: a day whose only watch is over for today is not counted', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-now-')), file = path.join(tmp, 'wants.json');
+  fs.writeFileSync(file, JSON.stringify({ timezone: TZ, wants: [W({ date: '2099-06-13' })] }));
+  const env = { ...process.env, GOLF_WANTS_FILE: file, GOLF_NOW: '2099-06-13T19:05:00Z' }; delete env.GCAL_SA_KEY; delete env.GCAL_CALENDAR_ID;
+  try {
+    const r = cp.spawnSync(process.execPath, ['gate.js'], { cwd: dir, env, encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.strictEqual(r.stdout.trim(), '0', 'no browser run for the rest of the day');
+    assert.match(r.stderr, /Skipping wants \(2099-06-13 07:00-11:00\): over for today – it's 1:05 PM/);
+    const morning = cp.spawnSync(process.execPath, ['gate.js'], { cwd: dir, env: { ...env, GOLF_NOW: '2099-06-13T14:00:00Z' }, encoding: 'utf8' });
+    assert.strictEqual(morning.stdout.trim(), '1', '8 AM: still watching');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });

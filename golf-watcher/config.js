@@ -53,6 +53,20 @@ function openFor(w, found, tz, { today, nowMin } = {}) {
     .sort((a, b) => a.min - b.min);
 }
 
+// "Now" where the watcher lives: today's date and minutes after local midnight. GOLF_NOW (an ISO time) stands in for the
+// clock in tests, the way GOLF_WANTS_FILE stands in for wants.json; it is never set on GitHub Actions.
+function localNow(tz = 'America/Denver') {
+  const d = process.env.GOLF_NOW ? new Date(process.env.GOLF_NOW) : new Date();
+  const [h, m] = d.toLocaleTimeString('en-GB', { timeZone: tz, hour12: false }).split(':').map(Number);
+  return { today: d.toLocaleDateString('en-CA', { timeZone: tz }), nowMin: (h % 24) * 60 + m };
+}
+// A watch for today whose window has closed can't match anymore: alerts only go out for tee times at least LEAD minutes
+// away (watch.js dedupeTimes), so "07:00-11:00" is over at 10:41 AM. Counting it kept the gate starting a browser every
+// 5 minutes for the rest of the day, and "watch Sat 7-11" sent on a Saturday afternoon made a watch that could never fire.
+const LEAD = 20;
+const overToday = (w, tz, { today, nowMin } = {}) =>
+  w.date === today && nowMin != null && Math.min(hm(w.to), daylight(w.date, tz).last) < nowMin + LEAD;
+
 function darkProblem(w, tz, where) {
   if (!allDark(w, tz)) return null;
   const day = new Date(w.date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -112,13 +126,17 @@ function checkWants(wants, name = 'wants', { tz } = {}) {
 }
 
 // What the watcher will actually watch: wants that are readable, can match in daylight, and aren't in the past.
+// With `nowMin` (minutes after local midnight), a want for today whose window is already over is left out too.
 // `days` is the distinct upcoming dates (the gate's count); `problems` says why each left-out want was left out.
-function upcoming({ fileWants, calendarText, tz = 'America/Denver', today }) {
+function upcoming({ fileWants, calendarText, tz = 'America/Denver', today, nowMin }) {
   const cal = calendarText == null ? { wants: [], problems: [] } : calendarWants(calendarText);
   const c = checkWants(cal.wants, 'calendar WANT', { tz }), f = checkWants(fileWants, 'wants', { tz });
-  const wants = [...c.wants.map(w => ({ ...w, source: 'calendar' })), ...f.wants.map(w => ({ ...w, source: 'app' }))].filter(w => w.date >= today);
+  const all = [...c.wants.map(w => ({ ...w, source: 'calendar' })), ...f.wants.map(w => ({ ...w, source: 'app' }))].filter(w => w.date >= today);
+  const isOver = w => overToday(w, tz, { today, nowMin });
+  const wants = all.filter(w => !isOver(w));
   const past = d => d < today;   // a broken want for a day that's gone isn't worth a log line
   const problems = [...cal.problems, ...c.problems, ...f.problems].filter(p => !past((p.match(/\((\d{4}-\d{2}-\d{2})/) || [])[1] || '9999'));
+  for (const w of all.filter(isOver)) problems.push(`${w.source === 'calendar' ? 'calendar WANT' : 'wants'} (${w.date} ${w.from}-${w.to}): over for today – it's ${fmtMin(nowMin)} and alerts need a tee time at least ${LEAD} minutes out`);
   return { wants, days: [...new Set(wants.map(w => w.date))].sort(), problems };
 }
 
@@ -166,7 +184,7 @@ function loadConfig(file = wantsFile()) {
   }
 }
 
-module.exports = { wantsFile, openFor, checkWant, checkWants, checkConfig, loadConfig, calendarWants, upcoming, sun, daylight, allDark };
+module.exports = { wantsFile, localNow, overToday, openFor, checkWant, checkWants, checkConfig, loadConfig, calendarWants, upcoming, sun, daylight, allDark };
 
 if (require.main === module) {
   const file = process.argv[2] || wantsFile();
