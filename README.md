@@ -33,7 +33,8 @@ This repo is public so Actions minutes are free. Part of [My Life](https://githu
 
 Check a change before pushing: `cd golf-watcher && node config.js`. It prints `✓ wants.json looks good` or one plain-English line per problem
 (a JSON typo with its line number, `11:00`–`09:00` backwards, 5 players, a date that doesn't exist, a window that's all after dark). The tests run the same check on every push
-that touches `wants.json`. While watching, a broken want is skipped with the reason in the run log, and the other days keep being watched.
+that touches `wants.json`. (`GOLF_WANTS_FILE=/path/to/wants.json` points the scripts at another copy; the tests use it so they
+never rewrite the committed file.) While watching, a broken want is skipped with the reason in the run log, and the other days keep being watched.
 
 **A broken watch doesn't keep the watcher busy.** The gate (`node gate.js`, run before every check) counts only the days the watcher
 will really watch, using the same rules: a backwards window, 5 players, an unreadable calendar `WANT:` line, or a window that's all
@@ -45,8 +46,15 @@ after-dark window it says so right away with that day's daylight hours, and `lis
 ## Discord commands and daily report
 Post in the Discord golf channel (`tick.yml` reads it every ~5 minutes):
 `watch Sat 7-11 for 4` · `watch Sat and Sun morning for 2 at Murphy Creek, Meadow Hills` · `tee time Nov 14 7:30-10 for 3 at Wellshire` · `stop Sat` · `stop all` · `list`.
-The bot replies in the channel and the watcher starts checking within a few minutes. With nothing being watched,
-a daily report (7:15 AM) lists the earliest daylight tee time per course for today, tomorrow and the weekend.
+The bot replies in the channel and the watcher starts checking within a few minutes.
+`list` also shows what the last check found open for each watched day (up to 3 times, each linked to its booking page) and
+when that check ran, so an alert you missed can still be booked:
+```
+• Sat, Dec 12 7:00 AM–11:00 AM for 4 – your usual courses
+   ↳ 2 open now: Kennedy (Babe Lind / West) 7:10 AM $45, Wellshire 8:00 AM
+Last checked 4 min ago.
+```
+With nothing being watched, a daily report (7:15 AM) lists the earliest daylight tee time per course for today, tomorrow and the weekend.
 Secrets for this: `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID` (the golf channel), `DISCORD_WEBHOOK_URL`.
 
 ## One source of truth: Bradley's Google Calendar
