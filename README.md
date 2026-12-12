@@ -64,6 +64,14 @@ event the My Life app (web, Android, desktop), the Pocket processor and Discord 
 `LAST CHECKED:` and "Personal: tee time open – …" alert events back to it, so every surface shows the same thing.
 `wants.json` then only holds the area settings; its `wants` list is the fallback when the calendar isn't configured.
 
+The calendar helper, `golf-watcher/gcal.js`, and its `net.js` are byte-for-byte copies of the canonical pair in
+[powder-report](https://github.com/lostak/powder-report) (`powder-report/gcal.js`, `net.js`), the same files game-price-watcher and
+My Life use. Google's 429 / 5xx answers and timeouts are retried with backoff, so one bad moment no longer drops a Discord
+command's change or a tee-time alert. Each new event carries its own id, so a retried insert can't create a second
+"Personal: golf watch" or alert event. To update: copy **both** files from powder-report unchanged, then run the tests.
+`test/gcal.test.js` checks that every `gcal.*` member the scripts here use is still exported. `test/calendar.test.js` runs
+`commands.js` and `gate.js` against a fake Google (`test/fake-google.js`); the tests never call the real Calendar API.
+
 ## How it stays on schedule
 `tick.yml` is a self-chaining heartbeat: each run reads Discord, starts the tee-time check when a day is wanted
 (5 AM–10 PM) and the daily report on the first tick after 7:15 AM, waits out the rest of its 5 minutes, then starts the
