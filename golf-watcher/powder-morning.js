@@ -50,7 +50,9 @@ async function getJSON(url, tries = 2) {
 // SNOTEL hourly snow depth: new snow = (median of the last 3 readings) - (lowest reading 24-30 h ago). Readings older than
 // 6 h, or jumps over 40" (sensor glitch), don't count.
 async function snotel(ids) {
-  const end = new Date(), begin = new Date(end.getTime() - 32 * 3600e3), f = d => d.toISOString().slice(0, 16).replace('T', ' ');
+  // SNOTEL reads beginDate/endDate as Colorado local standard time (UTC-7), not UTC, so convert. Ask for 36 h so a
+  // reading from 24 h before the latest one is always in the window (readings arrive about an hour late).
+  const end = new Date(Date.now() + 3600e3), begin = new Date(Date.now() - 36 * 3600e3), f = d => new Date(d.getTime() - 7 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
   const rows = await getJSON(`https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data?stationTriplets=${encodeURIComponent(ids.join(','))}&elements=SNWD&duration=HOURLY&beginDate=${encodeURIComponent(f(begin))}&endDate=${encodeURIComponent(f(end))}&periodRef=END`);
   const out = {};
   for (const row of rows || []) for (const el of row.data || []) {
@@ -61,7 +63,7 @@ async function snotel(ids) {
     if (Date.now() - last.t > 6 * 3600e3) continue;
     const recent = vals.slice(-3).map(v => v.v).sort((a, b) => a - b)[1];
     const old = vals.filter(v => v.t <= last.t - 24 * 3600e3);
-    if (!old.length) continue;
+    if (!old.length) { log(`${row.stationTriplet}: no reading 24 h before ${new Date(last.t).toISOString()}`); continue; }
     const base = Math.min(...old.slice(-6).map(v => v.v));
     const inches = Math.max(0, recent - base);
     if (inches > 40) continue;
@@ -121,14 +123,14 @@ async function dm(st, text) {
 }
 
 function message(ranked, top, source, test) {
-  const lines = ranked.map((x, i) => `${i + 1}. **${x.r.name}** ${Math.round(x.inches)}" · ~${x.r.drive} via ${x.r.route}`);
+  const lines = ranked.map((x, i) => `${i + 1}. **${x.r.name}** ${Math.round(x.inches)}"${x.source === 'snotel' ? '' : ' (model estimate)'} · ~${x.r.drive} via ${x.r.route}`);
   const modeled = ranked.some(x => x.source !== 'snotel');
   return [
     `${test ? '🧪 **TEST, simulated snow day (ignore)** · ' : ''}❄️ **Powder morning: ${top.r.name} ${Math.round(top.inches)}" overnight**`,
     ...lines,
     `I-70 and passes right now: https://www.cotrip.org/`,
     `${top.r.name} snow report: ${top.r.snowReport}`,
-    `_New snow in the last 24 h at the nearest SNOTEL snow stake${modeled ? '; some resorts from a weather model because the stake data was unavailable' : ''}. Drive times are typical dry-road times from ${cfg.origin}._`,
+    `_New snow in the last 24 h at the nearest SNOTEL snow stake${modeled ? '; resorts marked model estimate had no fresh stake reading, and the model often runs low' : ''}. Drive times are typical dry-road times from ${cfg.origin}._`,
   ].join('\n');
 }
 
